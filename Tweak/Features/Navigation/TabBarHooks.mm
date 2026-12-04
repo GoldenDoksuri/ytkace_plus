@@ -5,6 +5,7 @@
 #import "../../Settings/YTKACEDownloadsController.h"
 #import "../../UI/Assets.h"
 #import "../Interface/NavigationVisibility.h"
+#import "../Interface/OpenLink.h"
 #import "../Downloads/DownloadLog.h"
 
 #import <UIKit/UIKit.h>
@@ -2755,7 +2756,10 @@ static UIView *YTKACEInlinePlayerBar(UIView *bar);
     UIView *scrub = YTKACEScrubTarget(bar, point, nil);
     if (scrub != nil && scrub != YTKACEInlinePlayerBar(bar)) return NO;
     UIView *touched = [self pivotItemNearX:point.x inView:bar bar:bar];
-    if (touched != nil && YTKACEPivotItemIdentifier(touched) == nil) return NO;
+    NSString *identifier = YTKACEPivotItemIdentifier(touched);
+    if (touched != nil && identifier == nil) return NO;
+    if ([identifier isEqualToString:@"FEwhat_to_watch"] &&
+        YTKACEFeatureEnabled(@"YTKACE.Preference.Tabs.HoldHomeOpenLink")) return NO;
     gesture.cancelsTouchesInView = touched == nil || touched != YTKACECurrentPivotItem(bar);
     return YES;
 }
@@ -4119,6 +4123,8 @@ static void YTKACEPivotItemLayout(UIView *receiver, SEL selector) {
         ((void (*)(id, SEL))OriginalPivotItemLayout)(receiver, selector);
     }
     YTKACEApplyPivotItemPresentation(receiver);
+    YTKACEUpdateHomeOpenLinkMenu(receiver,
+        [YTKACEPivotItemIdentifier(receiver) isEqualToString:@"FEwhat_to_watch"]);
 }
 
 void YTKACEDuoTabsSelectionChanged(UIView *item);

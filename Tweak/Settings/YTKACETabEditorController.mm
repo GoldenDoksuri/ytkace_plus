@@ -100,7 +100,7 @@ static NSString *YTKACEPlaylistIDFromText(NSString *text) {
 @implementation YTKACETabEditorController
 
 - (NSArray<NSString *> *)mainRows {
-    NSMutableArray<NSString *> *rows = [@[@"labels", @"shorts", @"frosted"] mutableCopy];
+    NSMutableArray<NSString *> *rows = [@[@"labels", @"homeLink", @"shorts", @"frosted"] mutableCopy];
     [rows addObject:@"tint"];
     [rows addObject:@"tintColor"];
     return rows;
@@ -279,9 +279,11 @@ willDisplayHeaderView:(UIView *)view
 
     if (indexPath.section == 0) {
         NSDictionary *titles = @{@"labels": YTKACELocalized(@"Hide Tab Labels"),
+                                 @"homeLink": YTKACELocalized(@"Hold Home for Copied Link"),
                                  @"shorts": YTKACELocalized(@"Don't Open App in Shorts"),
                                  };
         NSDictionary *keys = @{@"labels": @"YTKACE.Preference.Tabs.LabelsHidden",
+                               @"homeLink": @"YTKACE.Preference.Tabs.HoldHomeOpenLink",
                                @"shorts": @"YTKACE.Preference.Shorts.PreventAutoOpen",
                                };
         cell.textLabel.text = titles[row];

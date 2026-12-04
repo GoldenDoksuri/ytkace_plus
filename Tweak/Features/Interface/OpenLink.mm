@@ -169,7 +169,14 @@ static void YTKACEOpenLinkAskForLink(UIView *view) {
     [controller presentViewController:alert animated:YES completion:nil];
 }
 
-@interface YTKACEOpenLinkTarget : NSObject <UIGestureRecognizerDelegate>
+static NSURL *YTKACEOpenLinkClipboardURL(void) {
+    UIPasteboard *board = UIPasteboard.generalPasteboard;
+    NSURL *URL = board.hasURLs ? board.URL : nil;
+    if (YTKACEOpenLinkIsYouTubeHost(URL.host)) return URL;
+    return board.hasStrings ? YTKACEOpenLinkURLInText(board.string) : nil;
+}
+
+@interface YTKACEOpenLinkTarget : NSObject <UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate>
 @end
 
 @implementation YTKACEOpenLinkTarget
@@ -189,10 +196,7 @@ static void YTKACEOpenLinkAskForLink(UIView *view) {
 - (void)held:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateBegan) return;
     UIView *view = gesture.view;
-    UIPasteboard *board = UIPasteboard.generalPasteboard;
-    NSURL *URL = nil;
-    if (board.hasURLs && YTKACEOpenLinkIsYouTubeHost(board.URL.host)) URL = board.URL;
-    if (URL == nil && board.hasStrings) URL = YTKACEOpenLinkURLInText(board.string);
+    NSURL *URL = YTKACEOpenLinkClipboardURL();
     YTKACEDebugLog(@"openlink", @"held search, clipboard link=%@", URL.absoluteString ?: @"none");
     if (URL != nil) {
         [[UIImpactFeedbackGenerator.alloc initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
@@ -202,7 +206,38 @@ static void YTKACEOpenLinkAskForLink(UIView *view) {
     }
 }
 
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+                       configurationForMenuAtLocation:(__unused CGPoint)location {
+    if (!YTKACEFeatureEnabled(@"YTKACE.Preference.Tabs.HoldHomeOpenLink")) return nil;
+    NSURL *URL = YTKACEOpenLinkClipboardURL();
+    if (URL == nil) return nil;
+    __weak UIView *view = interaction.view;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+        actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggestedActions) {
+            UIAction *open = [UIAction actionWithTitle:YTKACELocalized(@"Open Copied Link")
+                                                image:[UIImage systemImageNamed:@"link"]
+                                           identifier:nil handler:^(__unused UIAction *action) {
+                UIView *source = view;
+                if (source.window != nil) YTKACEOpenLinkURL(URL, source);
+            }];
+            return [UIMenu menuWithTitle:@"" children:@[open]];
+        }];
+}
+
 @end
+
+void YTKACEUpdateHomeOpenLinkMenu(UIView *tabItem, BOOL isHome) {
+    static const void *menuKey = &menuKey;
+    UIContextMenuInteraction *menu = objc_getAssociatedObject(tabItem, menuKey);
+    if (isHome && menu == nil) {
+        menu = [[UIContextMenuInteraction alloc] initWithDelegate:YTKACEOpenLinkTarget.shared];
+        [tabItem addInteraction:menu];
+        objc_setAssociatedObject(tabItem, menuKey, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (!isHome && menu != nil) {
+        [tabItem removeInteraction:menu];
+        objc_setAssociatedObject(tabItem, menuKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
 
 void YTKACEAttachOpenLink(UIView *searchButton) {
     if (![searchButton isKindOfClass:UIView.class]) return;
