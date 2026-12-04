@@ -179,7 +179,7 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
 }
 
 @interface YTKACEHomeLinkHold : UIGestureRecognizer
-@property(nonatomic, copy) void (^onHold)(UIView *);
+@property(nonatomic, copy) void (^onHold)(UIView *, UIImpactFeedbackGenerator *);
 @end
 
 @implementation YTKACEHomeLinkHold {
@@ -196,13 +196,16 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
         return;
     }
     _touchStart = [touches.anyObject locationInView:self.view];
+    UIImpactFeedbackGenerator *feedback =
+        [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [feedback prepare];
     __weak YTKACEHomeLinkHold *weakSelf = self;
     _holdTimer = [NSTimer timerWithTimeInterval:0.35 repeats:NO block:^(__unused NSTimer *timer) {
         YTKACEHomeLinkHold *hold = weakSelf;
         if (hold == nil || hold.state != UIGestureRecognizerStatePossible ||
             hold.view.window == nil) return;
         hold.state = UIGestureRecognizerStateBegan;
-        hold.onHold(hold.view);
+        hold.onHold(hold.view, feedback);
     }];
     // Keep the deadline active while UIKit is tracking the touch.
     [NSRunLoop.mainRunLoop addTimer:_holdTimer forMode:NSRunLoopCommonModes];
@@ -238,7 +241,7 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
 @end
 
 @interface YTKACEOpenLinkTarget : NSObject <UIGestureRecognizerDelegate, UIPopoverPresentationControllerDelegate>
-- (void)showHomeLinkMenuFromTab:(UIView *)tab;
+- (void)showHomeLinkMenuFromTab:(UIView *)tab feedback:(UIImpactFeedbackGenerator *)feedback;
 @end
 
 @implementation YTKACEOpenLinkTarget
@@ -274,7 +277,7 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
     return UIModalPresentationNone;
 }
 
-- (void)showHomeLinkMenuFromTab:(UIView *)tab {
+- (void)showHomeLinkMenuFromTab:(UIView *)tab feedback:(UIImpactFeedbackGenerator *)feedback {
     if (tab.window == nil) return;
     NSURL *URL = YTKACEOpenLinkClipboardURL();
     if (URL == nil) return;
@@ -312,11 +315,8 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
     popover.sourceView = tab;
     popover.sourceRect = CGRectMake(CGRectGetMidX(tab.bounds), CGRectGetMinY(tab.bounds), 1, 1);
     popover.permittedArrowDirections = UIPopoverArrowDirectionDown;
-    [presenter presentViewController:menu animated:NO completion:^{
-        if (menu.view.window != nil) {
-            [[UIImpactFeedbackGenerator.alloc initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
-        }
-    }];
+    [feedback impactOccurred];
+    [presenter presentViewController:menu animated:NO completion:nil];
 }
 
 @end
@@ -326,8 +326,8 @@ void YTKACEUpdateHomeOpenLinkMenu(UIView *tabItem, BOOL isHome) {
     if (isHome && hold == nil) {
         hold = [[YTKACEHomeLinkHold alloc] initWithTarget:nil action:nil];
         hold.cancelsTouchesInView = YES;
-        hold.onHold = ^(UIView *tab) {
-            [YTKACEOpenLinkTarget.shared showHomeLinkMenuFromTab:tab];
+        hold.onHold = ^(UIView *tab, UIImpactFeedbackGenerator *feedback) {
+            [YTKACEOpenLinkTarget.shared showHomeLinkMenuFromTab:tab feedback:feedback];
         };
         [tabItem addGestureRecognizer:hold];
         objc_setAssociatedObject(tabItem, YTKACEHomeMenuGestureKey, hold, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
