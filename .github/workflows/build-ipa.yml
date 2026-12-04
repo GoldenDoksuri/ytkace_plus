@@ -103,7 +103,7 @@ jobs:
           else
             original_name="YTKACE_${tweak_version}_YouTube_${youtube_version}"
           fi
-          output="${original_name}_Custom.ipa"
+          output="${original_name}_Plus.ipa"
           # Open in YTKACE Safari extension, off until turned on in Settings.
           bash Scripts/build-safari-extension.sh safari-extension iphoneos
           SAFARI_EXTENSION_APPEX=safari-extension/OpenInYTKACE.appex \
