@@ -594,6 +594,96 @@ NSString *YTKACEPickerSummary(NSString *key,
 
 @end
 
+@interface YTKACEShortsPositionPreview : UIView
+- (void)prioritizeDraggingOverScroll:(UIPanGestureRecognizer *)scroll;
+@end
+
+@implementation YTKACEShortsPositionPreview {
+    UIView *_screen;
+    UIImageView *_icon;
+    CGPoint _position;
+    CGPoint _dragOrigin;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _position = CGPointMake(
+        [YTKACEPreferenceObject(@"YTKACE.Preference.Shorts.RegularPlayerHorizontalPosition") doubleValue],
+        [YTKACEPreferenceObject(@"YTKACE.Preference.Shorts.RegularPlayerVerticalPosition") doubleValue]);
+
+    UILabel *caption = [UILabel new];
+    caption.text = YTKACELocalized(@"Drag to Position Regular Player Button");
+    caption.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    caption.textColor = UIColor.secondaryLabelColor;
+    caption.textAlignment = NSTextAlignmentCenter;
+    caption.numberOfLines = 2;
+
+    _screen = [UIView new];
+    _screen.backgroundColor = UIColor.tertiarySystemFillColor;
+    _screen.layer.borderColor = UIColor.separatorColor.CGColor;
+    _screen.layer.borderWidth = 1.0;
+    _screen.layer.cornerRadius = 12.0;
+
+    _icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.rectangle"]];
+    _icon.bounds = CGRectMake(0, 0, 44, 44);
+    _icon.contentMode = UIViewContentModeCenter;
+    _icon.tintColor = UIColor.whiteColor;
+    _icon.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    _icon.layer.cornerRadius = 22.0;
+    _icon.userInteractionEnabled = YES;
+    _icon.isAccessibilityElement = YES;
+    _icon.accessibilityLabel = YTKACELocalized(@"Regular Player Button");
+    [_icon addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                                      action:@selector(dragIcon:)]];
+    [_screen addSubview:_icon];
+
+    caption.translatesAutoresizingMaskIntoConstraints = NO;
+    _screen.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:caption];
+    [self addSubview:_screen];
+    [NSLayoutConstraint activateConstraints:@[
+        [caption.topAnchor constraintEqualToAnchor:self.topAnchor constant:10],
+        [caption.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+        [caption.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+        [_screen.topAnchor constraintEqualToAnchor:caption.bottomAnchor constant:8],
+        [_screen.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
+        [_screen.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [_screen.widthAnchor constraintEqualToAnchor:_screen.heightAnchor multiplier:9.0 / 16.0],
+    ]];
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect range = CGRectInset(_screen.bounds, 24, 24);
+    if (CGRectIsEmpty(range)) return;
+    _icon.center = CGPointMake(CGRectGetMinX(range) + CGRectGetWidth(range) * _position.x / 100.0,
+                               CGRectGetMinY(range) + CGRectGetHeight(range) * _position.y / 100.0);
+}
+
+- (void)prioritizeDraggingOverScroll:(UIPanGestureRecognizer *)scroll {
+    [scroll requireGestureRecognizerToFail:_icon.gestureRecognizers.firstObject];
+}
+
+- (void)dragIcon:(UIPanGestureRecognizer *)pan {
+    CGRect range = CGRectInset(_screen.bounds, 24, 24);
+    if (CGRectIsEmpty(range)) return;
+    if (pan.state == UIGestureRecognizerStateBegan) _dragOrigin = _position;
+    CGPoint delta = [pan translationInView:_screen];
+    _position = CGPointMake(
+        MIN(100.0, MAX(0.0, _dragOrigin.x + delta.x * 100.0 / CGRectGetWidth(range))),
+        MIN(100.0, MAX(0.0, _dragOrigin.y + delta.y * 100.0 / CGRectGetHeight(range))));
+    if (pan.state == UIGestureRecognizerStateEnded) {
+        YTKACESetPreferenceObject(@"YTKACE.Preference.Shorts.RegularPlayerHorizontalPosition", @(_position.x));
+        YTKACESetPreferenceObject(@"YTKACE.Preference.Shorts.RegularPlayerVerticalPosition", @(_position.y));
+    } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        _position = _dragOrigin;
+    }
+    [self setNeedsLayout];
+}
+@end
+
 @interface YTKACEOptionsController : UITableViewController
     <UIDocumentPickerDelegate, UIColorPickerViewControllerDelegate>
 - (instancetype)initWithTitle:(NSString *)title
@@ -764,6 +854,7 @@ NSString *YTKACEPickerSummary(NSString *key,
     if ([type isEqualToString:@"slider"]) {
         return [item[@"stacked"] boolValue] ? 78.0 : 58.0;
     }
+    if ([type isEqualToString:@"shortsPosition"]) return 266.0;
     if ([type isEqualToString:@"segmented"] && [item[@"stacked"] boolValue]) {
         return 74.0;
     }
@@ -786,6 +877,18 @@ willDisplayHeaderView:(UIView *)view
          cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSDictionary *item = _sections[(NSUInteger)indexPath.section][(NSUInteger)indexPath.row];
     NSString *type = item[@"type"];
+    if ([type isEqualToString:@"shortsPosition"]) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                    reuseIdentifier:nil];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.backgroundColor = YTKACESettingsCellBackground();
+        YTKACEShortsPositionPreview *preview =
+            [[YTKACEShortsPositionPreview alloc] initWithFrame:cell.contentView.bounds];
+        preview.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [cell.contentView addSubview:preview];
+        [preview prioritizeDraggingOverScroll:tableView.panGestureRecognizer];
+        return cell;
+    }
     if ([type isEqualToString:@"layout"]) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"YTKACELayout"];
         if (cell == nil) {
@@ -2100,12 +2203,9 @@ static NSDictionary *YTKACEShortsOptionsDefinition(void) {
             YTKACEToggleDetail(@"Shorts Live to Regular Player",
                                @"Show a button to open live streams from Shorts in the regular video player.",
                                @"YTKACE.Preference.Shorts.LiveToRegular"),
-            YTKACEPercentSlider(@"Regular Player Button Horizontal Position",
-                                @"YTKACE.Preference.Shorts.RegularPlayerHorizontalPosition",
-                                0, 100, 1, 100),
-            YTKACEPercentSlider(@"Regular Player Button Vertical Position",
-                                @"YTKACE.Preference.Shorts.RegularPlayerVerticalPosition",
-                                0, 100, 1, 10),
+            @{@"type": @"shortsPosition",
+              @"title": YTKACELocalized(@"Regular Player Button Position"),
+              @"en": @"Regular Player Button Position"},
             YTKACEToggleDetail(@"Shorts Progress Bar", @"Show a thin progress line at the bottom of Shorts.", @"shortsProgress"),
             YTKACEToggle(@"Auto-Scroll to Next Short", @"autoSkipShorts", @"", @""),
             YTKACEPicker(@"Auto-Scroll Delay", @"YTKACE.Preference.Shorts.AutoScrollDelay",
