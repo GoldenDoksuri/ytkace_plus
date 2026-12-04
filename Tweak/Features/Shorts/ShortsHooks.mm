@@ -1223,17 +1223,17 @@ static void YTKACEShortsTimeChanged(NSNotification *notification) {
         }
     }
     double time = [notification.userInfo[@"time"] doubleValue];
-    NSString *videoID = notification.userInfo[@"videoID"];
-    if (videoID.length == 11 && isfinite(time)) {
+    NSString *playingVideoID = notification.userInfo[@"videoID"];
+    if (playingVideoID.length == 11 && isfinite(time)) {
         for (UIView *host in YTKACEShortsRegularHosts.allObjects) {
             if (!YTKACEShortsRegularHostSettled(host) ||
-                ![YTKACEShortsRegularVideoID(host) isEqualToString:videoID]) {
+                ![YTKACEShortsRegularVideoID(host) isEqualToString:playingVideoID]) {
                 objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             } else {
                 YTKACEShortsRegularPlayback *playback = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
-                if (![playback.videoID isEqualToString:videoID]) {
+                if (![playback.videoID isEqualToString:playingVideoID]) {
                     playback = [YTKACEShortsRegularPlayback new];
-                    playback.videoID = videoID;
+                    playback.videoID = playingVideoID;
                     objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation, playback, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 } else if (time > playback.time + 0.001) {
                     playback.advancing = YES;
