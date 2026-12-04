@@ -99,10 +99,11 @@ jobs:
           PY
           )"
           if [ "${{ matrix.target.label }}" = "ios16" ]; then
-            output="YTKACE_${tweak_version}_YouTube_iOS16_${youtube_version}.ipa"
+            original_name="YTKACE_${tweak_version}_YouTube_iOS16_${youtube_version}"
           else
-            output="YTKACE_${tweak_version}_YouTube_${youtube_version}.ipa"
+            original_name="YTKACE_${tweak_version}_YouTube_${youtube_version}"
           fi
+          output="${original_name}_Custom.ipa"
           # Open in YTKACE Safari extension, off until turned on in Settings.
           bash Scripts/build-safari-extension.sh safari-extension iphoneos
           SAFARI_EXTENSION_APPEX=safari-extension/OpenInYTKACE.appex \
