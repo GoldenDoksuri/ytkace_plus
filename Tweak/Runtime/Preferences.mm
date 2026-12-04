@@ -138,6 +138,7 @@ void YTKACERegisterDefaults(void) {
         @"YTKACE.Preference.ActionBar.OverflowHidden": @NO,
         @"YTKACE.Preference.Overlay.FullscreenActionsHidden": @NO,
         @"YTKACE.Preference.Player.HoldSpeedEnabled": @NO,
+        @"YTKACE.Preference.Player.DisableHoldSpeed": @NO,
         @"YTKACE.Preference.Player.HoldSpeedRate": @2.0,
         @"YTKACE.Preference.Gestures.LandscapeOnly": @NO,
         @"YTKACE.Preference.Profiles.Preview": @YES,

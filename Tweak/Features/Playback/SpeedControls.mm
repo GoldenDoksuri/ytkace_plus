@@ -592,6 +592,7 @@ static NSString *const YTKACEHoldSpeedRateKey =
 
 static IMP OriginalSpeedmasterActivated;
 static IMP OriginalSpeedmasterLongPress;
+static NSString *const YTKACEDisableHoldSpeedKey = @"YTKACE.Preference.Player.DisableHoldSpeed";
 
 static double YTKACEHoldPreviousRate;
 static BOOL YTKACEHoldOverrideActive;
@@ -676,6 +677,7 @@ static void YTKACERestoreHoldRate(void) {
 }
 
 static void YTKACESpeedmasterActivated(id receiver, SEL selector, BOOL active) {
+    if (active && YTKACEFeatureEnabled(YTKACEDisableHoldSpeedKey)) return;
     if (active) YTKACEHoldPillActive = YES;
     if (OriginalSpeedmasterActivated != NULL) {
         ((void (*)(id, SEL, BOOL))OriginalSpeedmasterActivated)(receiver,
@@ -691,6 +693,8 @@ static void YTKACESpeedmasterActivated(id receiver, SEL selector, BOOL active) {
 
 static void YTKACESpeedmasterLongPress(id receiver, SEL selector,
                                        UILongPressGestureRecognizer *recognizer) {
+    if (YTKACEFeatureEnabled(YTKACEDisableHoldSpeedKey) &&
+        (!YTKACEHoldPillActive || recognizer.state == UIGestureRecognizerStateBegan)) return;
     if (recognizer.state == UIGestureRecognizerStateBegan) YTKACEHoldPillActive = YES;
     if (OriginalSpeedmasterLongPress != NULL) {
         ((void (*)(id, SEL, id))OriginalSpeedmasterLongPress)(receiver, selector,
@@ -776,6 +780,7 @@ static void YTKACETextNodeSetAttributedText(id receiver, SEL selector,
 static IMP OriginalSpeedmasterEligible;
 
 static BOOL YTKACESpeedmasterEligible(id receiver, SEL selector) {
+    if (YTKACEFeatureEnabled(YTKACEDisableHoldSpeedKey)) return NO;
     const BOOL eligible = ((BOOL (*)(id, SEL))OriginalSpeedmasterEligible)(receiver, selector);
     if (eligible || !YTKACEFeatureEnabled(YTKACEHoldSpeedKey)) return eligible;
     SEL videoDataSelector = NSSelectorFromString(@"videoData");

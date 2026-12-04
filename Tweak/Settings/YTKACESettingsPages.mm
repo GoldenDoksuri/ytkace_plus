@@ -1875,6 +1875,9 @@ static NSDictionary *YTKACEPlayerDefinition(void) {
             YTKACEStackedSlider(@"Custom speed",
                                 @"YTKACE.Preference.Player.CustomRate",
                                 0.25, 5.0, 0.05, 1.0, @"speed"),
+            YTKACEToggleDetail(@"Disable Hold to Speed Up",
+                               @"Keep the current playback speed when you press and hold the video.",
+                               @"YTKACE.Preference.Player.DisableHoldSpeed"),
             YTKACEToggleDetail(@"Custom Hold Speed",
                                @"Change the speed used when you hold to speed up. "
                                @"Restart YouTube after changing.",
