@@ -12,6 +12,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <math.h>
 
 static NSHashTable<UIView *> *YTKACEReelViews;
 static NSMutableDictionary<NSString *, NSValue *> *YTKACEShortsOriginals;
@@ -24,6 +25,8 @@ static const void *YTKACEShortsDownloadAssociation = &YTKACEShortsDownloadAssoci
 static const void *YTKACEShortsRegularButtonAssociation = &YTKACEShortsRegularButtonAssociation;
 static NSString *const YTKACEShortsRegularKey = @"YTKACE.Preference.Shorts.ToRegular";
 static NSString *const YTKACEShortsLiveRegularKey = @"YTKACE.Preference.Shorts.LiveToRegular";
+static const void *YTKACEShortsRegularPlaybackAssociation = &YTKACEShortsRegularPlaybackAssociation;
+static NSHashTable<UIView *> *YTKACEShortsRegularHosts;
 static const void *YTKACEShortsHiddenAssociation = &YTKACEShortsHiddenAssociation;
 static const void *YTKACEShortsDownloadConstraintsAssociation =
     &YTKACEShortsDownloadConstraintsAssociation;
@@ -532,7 +535,41 @@ static id YTKACEShortsPlayerResponseFromObject(id object) {
 + (instancetype)sharedTarget;
 - (void)downloadTapped:(UIButton *)sender;
 - (void)openRegularTapped:(UIButton *)sender;
+- (void)shortsPagerDragged:(UIPanGestureRecognizer *)gesture;
 @end
+
+@interface YTKACEShortsRegularPlayback : NSObject
+@property(nonatomic, copy) NSString *videoID;
+@property(nonatomic) double time;
+@property(nonatomic) BOOL advancing;
+@end
+
+@implementation YTKACEShortsRegularPlayback
+@end
+
+static UIScrollView *YTKACEShortsRegularPager(UIView *host) {
+    for (UIView *view = host.superview; view != nil; view = view.superview) {
+        if ([view isKindOfClass:UIScrollView.class] &&
+            CGRectGetHeight(view.bounds) >= CGRectGetHeight(host.bounds) * 0.75) {
+            return (UIScrollView *)view;
+        }
+    }
+    return nil;
+}
+
+static BOOL YTKACEShortsRegularHostSettled(UIView *host) {
+    UIWindow *window = host.window;
+    if (window == nil || host.hidden || host.alpha < 0.05) return NO;
+    UIScrollView *pager = YTKACEShortsRegularPager(host);
+    if (pager.dragging || pager.decelerating) return NO;
+    CGRect frame = [host convertRect:host.bounds toView:window];
+    CGRect visible = window.bounds;
+    if (pager != nil) {
+        visible = CGRectIntersection(visible, [pager convertRect:pager.bounds toView:window]);
+    }
+    CGRect overlap = CGRectIntersection(frame, visible);
+    return !CGRectIsEmpty(overlap) && CGRectGetHeight(overlap) >= CGRectGetHeight(frame) * 0.9;
+}
 
 static NSString *YTKACEShortsRegularVideoID(UIView *view) {
     BOOL recordedEnabled = YTKACEFeatureEnabled(YTKACEShortsRegularKey);
@@ -580,22 +617,48 @@ static NSString *YTKACEShortsRegularVideoID(UIView *view) {
         showShortsDownloadMenuFromView:sender];
 }
 - (void)openRegularTapped:(UIButton *)sender {
-    NSString *videoID = YTKACEShortsRegularVideoID(sender.superview);
-    if (videoID != nil) YTKACEOpenRegularVideo(videoID, sender);
+    UIView *host = sender.superview;
+    NSString *videoID = YTKACEShortsRegularVideoID(host);
+    YTKACEShortsRegularPlayback *playback = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
+    if (playback.advancing && [videoID isEqualToString:playback.videoID] &&
+        YTKACEShortsRegularHostSettled(host)) YTKACEOpenRegularVideo(videoID, sender);
+}
+- (void)shortsPagerDragged:(UIPanGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    for (UIView *host in YTKACEShortsRegularHosts.allObjects) {
+        if (![host isDescendantOfView:gesture.view]) continue;
+        objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIButton *button = objc_getAssociatedObject(host, YTKACEShortsRegularButtonAssociation);
+        button.hidden = YES;
+    }
 }
 @end
 
 static void YTKACEConfigureShortsRegularButton(UIView *host) {
     if (host == nil) return;
     UIButton *button = objc_getAssociatedObject(host, YTKACEShortsRegularButtonAssociation);
-    BOOL show = !YTKACEShortsNewFullscreenActive() && YTKACEShortsRegularVideoID(host) != nil;
+    if (YTKACEFeatureEnabled(YTKACEShortsRegularKey) || YTKACEFeatureEnabled(YTKACEShortsLiveRegularKey)) {
+        [YTKACEShortsRegularHosts addObject:host];
+        UIScrollView *pager = YTKACEShortsRegularPager(host);
+        if (pager != nil && objc_getAssociatedObject(pager, YTKACEShortsRegularPlaybackAssociation) == nil) {
+            [pager.panGestureRecognizer addTarget:YTKACEShortsDownloadTarget.sharedTarget
+                                           action:@selector(shortsPagerDragged:)];
+            objc_setAssociatedObject(pager, YTKACEShortsRegularPlaybackAssociation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    YTKACEShortsRegularPlayback *playback = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
+    BOOL show = playback.advancing && !YTKACEShortsNewFullscreenActive() &&
+        YTKACEShortsRegularHostSettled(host) &&
+        [YTKACEShortsRegularVideoID(host) isEqualToString:playback.videoID];
     if (show && button == nil) {
         button = [UIButton buttonWithType:UIButtonTypeSystem];
         button.accessibilityIdentifier = @"YTKACE Shorts Regular Player";
         button.accessibilityLabel = YTKACELocalized(@"Open in Regular Player");
         button.tintColor = UIColor.whiteColor;
-        button.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
-        button.layer.cornerRadius = 22.0;
+        button.imageView.layer.shadowColor = UIColor.blackColor.CGColor;
+        button.imageView.layer.shadowOpacity = 0.55;
+        button.imageView.layer.shadowRadius = 3.0;
+        button.imageView.layer.shadowOffset = CGSizeMake(0.0, 1.0);
         [button setImage:[UIImage systemImageNamed:@"play.rectangle"] forState:UIControlStateNormal];
         [button addTarget:YTKACEShortsDownloadTarget.sharedTarget action:@selector(openRegularTapped:)
          forControlEvents:UIControlEventTouchUpInside];
@@ -1160,6 +1223,26 @@ static void YTKACEShortsTimeChanged(NSNotification *notification) {
         }
     }
     double time = [notification.userInfo[@"time"] doubleValue];
+    NSString *videoID = notification.userInfo[@"videoID"];
+    if (videoID.length == 11 && isfinite(time)) {
+        for (UIView *host in YTKACEShortsRegularHosts.allObjects) {
+            if (!YTKACEShortsRegularHostSettled(host) ||
+                ![YTKACEShortsRegularVideoID(host) isEqualToString:videoID]) {
+                objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            } else {
+                YTKACEShortsRegularPlayback *playback = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
+                if (![playback.videoID isEqualToString:videoID]) {
+                    playback = [YTKACEShortsRegularPlayback new];
+                    playback.videoID = videoID;
+                    objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation, playback, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                } else if (time > playback.time + 0.001) {
+                    playback.advancing = YES;
+                }
+                playback.time = time;
+            }
+            YTKACEConfigureShortsRegularButton(host);
+        }
+    }
     double duration = YTKACEShortsDouble(player, @[
         @"currentVideoTotalMediaTime",
         @"currentVideoTotalTime",
@@ -1253,6 +1336,7 @@ void YTKACEInstallShortsHooks(void) {
     YTKACEEnsureElementIconNames();
     if (YTKACEReelViews == nil) {
         YTKACEReelViews = [NSHashTable weakObjectsHashTable];
+        YTKACEShortsRegularHosts = [NSHashTable weakObjectsHashTable];
         YTKACEShortsOriginals = [NSMutableDictionary dictionary];
         YTKACEShortsInstalledHooks = [NSMutableSet set];
         [NSNotificationCenter.defaultCenter

@@ -36,12 +36,17 @@ static NSString * const YTKACESponsorWhitelistKey = @"YTKACE.Preference.SponsorB
 static NSHashTable<UIView *> *YTKACESponsorBars;
 static BOOL YTKACESponsorTimeUpdatesEnabled;
 static BOOL YTKACEPlaybackTimeNotificationsNeeded;
+static BOOL YTKACEShortsRegularPlaybackTimeNeeded;
 static id YTKACEPlaybackPreferenceObserver;
 
 static void YTKACERefreshPlaybackTimePreferenceState(void) {
     YTKACESponsorTimeUpdatesEnabled =
         YTKACEFeatureEnabled(YTKACESponsorBlockKey);
+    YTKACEShortsRegularPlaybackTimeNeeded =
+        YTKACEFeatureEnabled(@"YTKACE.Preference.Shorts.ToRegular") ||
+        YTKACEFeatureEnabled(@"YTKACE.Preference.Shorts.LiveToRegular");
     YTKACEPlaybackTimeNotificationsNeeded =
+        YTKACEShortsRegularPlaybackTimeNeeded ||
         YTKACEFeatureEnabled(@"shortsProgress") ||
         YTKACEFeatureEnabled(@"autoSkipShorts") ||
         YTKACEFeatureEnabled(YTKACESpeedKey) ||
@@ -50,12 +55,16 @@ static void YTKACERefreshPlaybackTimePreferenceState(void) {
         YTKACEFeatureEnabled(@"YTKACE.Preference.Player.ExitFullscreenAtEnd");
 }
 
-static void YTKACEPublishPlaybackTime(id receiver, double time) {
+static NSString *YTKACEVideoIDFromObject(id object);
+
+static void YTKACEPublishPlaybackTime(id receiver, id video, double time) {
     if (!YTKACEPlaybackTimeNotificationsNeeded) return;
+    NSString *videoID = YTKACEShortsRegularPlaybackTimeNeeded
+        ? YTKACEVideoIDFromObject(video) ?: YTKACEVideoIDFromObject(receiver) : nil;
     [NSNotificationCenter.defaultCenter
         postNotificationName:@"YTKACEPlaybackTimeDidChange"
         object:receiver
-        userInfo:@{@"time": @(time)}];
+        userInfo:videoID == nil ? @{@"time": @(time)} : @{@"time": @(time), @"videoID": videoID}];
 }
 
 static id YTKACEObjectMessage(id receiver, NSString *selectorName) {
@@ -80,7 +89,7 @@ static NSString *YTKACEVideoIDFromObject(id object) {
     if ([object isKindOfClass:NSString.class]) {
         return object;
     }
-    for (NSString *selector in @[@"videoID", @"videoId", @"currentVideoID", @"identifier"]) {
+    for (NSString *selector in @[@"videoID", @"videoId", @"currentVideoID", @"contentVideoID", @"identifier"]) {
         id value = YTKACEObjectMessage(object, selector);
         if ([value isKindOfClass:NSString.class] && [value length] != 0) {
             return value;
@@ -623,7 +632,7 @@ static void YTKACESingleVideoTimeChanged(id receiver,
     if (YTKACESponsorTimeUpdatesEnabled) {
         YTKACEEvaluateSponsorTime(receiver, resolved);
     }
-    YTKACEPublishPlaybackTime(receiver, resolved);
+    YTKACEPublishPlaybackTime(receiver, video, resolved);
 }
 
 static void YTKACEMutatedVideoTimeChanged(id receiver,
@@ -640,7 +649,7 @@ static void YTKACEMutatedVideoTimeChanged(id receiver,
     if (YTKACESponsorTimeUpdatesEnabled) {
         YTKACEEvaluateSponsorTime(receiver, resolved);
     }
-    YTKACEPublishPlaybackTime(receiver, resolved);
+    YTKACEPublishPlaybackTime(receiver, video, resolved);
 }
 
 static BOOL YTKACETrackGeometry(UIView *target, CGFloat *thickness,

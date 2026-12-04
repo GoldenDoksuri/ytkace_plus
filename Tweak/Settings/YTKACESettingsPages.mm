@@ -628,9 +628,7 @@ NSString *YTKACEPickerSummary(NSString *key,
     _icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.rectangle"]];
     _icon.bounds = CGRectMake(0, 0, 44, 44);
     _icon.contentMode = UIViewContentModeCenter;
-    _icon.tintColor = UIColor.whiteColor;
-    _icon.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
-    _icon.layer.cornerRadius = 22.0;
+    _icon.tintColor = UIColor.labelColor;
     _icon.userInteractionEnabled = YES;
     _icon.isAccessibilityElement = YES;
     _icon.accessibilityLabel = YTKACELocalized(@"Regular Player Button");
