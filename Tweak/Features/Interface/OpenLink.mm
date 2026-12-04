@@ -11,6 +11,7 @@
 #import <objc/runtime.h>
 
 static const void *YTKACEOpenLinkGestureKey = &YTKACEOpenLinkGestureKey;
+static const void *YTKACEHomeMenuAnchorKey = &YTKACEHomeMenuAnchorKey;
 
 static id YTKACEOpenLinkMessage(NSString *className) {
     Class cls = NSClassFromString(className);
@@ -176,6 +177,17 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
     return board.hasStrings ? YTKACEOpenLinkURLInText(board.string) : nil;
 }
 
+static UITargetedPreview *YTKACEHomeMenuPreview(UIContextMenuInteraction *interaction) {
+    UIView *anchor = objc_getAssociatedObject(interaction.view, YTKACEHomeMenuAnchorKey);
+    if (anchor.window == nil || CGRectIsEmpty(anchor.bounds)) return nil;
+    UIPreviewParameters *parameters = [UIPreviewParameters new];
+    parameters.backgroundColor = UIColor.clearColor;
+    // Preview the transparent anchor so UIKit leaves the actual Home tab in place.
+    parameters.visiblePath = [UIBezierPath bezierPathWithRect:
+        CGRectMake(CGRectGetMidX(anchor.bounds) - 0.5, CGRectGetMidY(anchor.bounds) - 0.5, 1, 1)];
+    return [[UITargetedPreview alloc] initWithView:anchor parameters:parameters];
+}
+
 @interface YTKACEOpenLinkTarget : NSObject <UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate>
 @end
 
@@ -224,18 +236,48 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
         }];
 }
 
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+                               configuration:(__unused UIContextMenuConfiguration *)configuration
+       highlightPreviewForItemWithIdentifier:(__unused id<NSCopying>)identifier {
+    return YTKACEHomeMenuPreview(interaction);
+}
+
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+                               configuration:(__unused UIContextMenuConfiguration *)configuration
+       dismissalPreviewForItemWithIdentifier:(__unused id<NSCopying>)identifier {
+    return YTKACEHomeMenuPreview(interaction);
+}
+
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+   previewForHighlightingMenuWithConfiguration:(__unused UIContextMenuConfiguration *)configuration {
+    return YTKACEHomeMenuPreview(interaction);
+}
+
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+    previewForDismissingMenuWithConfiguration:(__unused UIContextMenuConfiguration *)configuration {
+    return YTKACEHomeMenuPreview(interaction);
+}
+
 @end
 
 void YTKACEUpdateHomeOpenLinkMenu(UIView *tabItem, BOOL isHome) {
     static const void *menuKey = &menuKey;
     UIContextMenuInteraction *menu = objc_getAssociatedObject(tabItem, menuKey);
     if (isHome && menu == nil) {
+        UIView *anchor = [[UIView alloc] initWithFrame:tabItem.bounds];
+        anchor.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        anchor.userInteractionEnabled = NO;
+        [tabItem addSubview:anchor];
+        objc_setAssociatedObject(tabItem, YTKACEHomeMenuAnchorKey, anchor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         menu = [[UIContextMenuInteraction alloc] initWithDelegate:YTKACEOpenLinkTarget.shared];
         [tabItem addInteraction:menu];
         objc_setAssociatedObject(tabItem, menuKey, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else if (!isHome && menu != nil) {
         [tabItem removeInteraction:menu];
         objc_setAssociatedObject(tabItem, menuKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIView *anchor = objc_getAssociatedObject(tabItem, YTKACEHomeMenuAnchorKey);
+        [anchor removeFromSuperview];
+        objc_setAssociatedObject(tabItem, YTKACEHomeMenuAnchorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
 
