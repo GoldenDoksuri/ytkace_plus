@@ -240,6 +240,28 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
 
 @end
 
+@interface YTKACEHomeLinkPopover : UIViewController
+@property(nonatomic, weak) UIView *homeTab;
+@end
+
+@implementation YTKACEHomeLinkPopover {
+    UIViewTintAdjustmentMode _previousTintMode;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    UIView *tab = self.homeTab;
+    _previousTintMode = tab.tintAdjustmentMode;
+    tab.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    self.homeTab.tintAdjustmentMode = _previousTintMode;
+}
+
+@end
+
 @interface YTKACEOpenLinkTarget : NSObject <UIGestureRecognizerDelegate, UIPopoverPresentationControllerDelegate>
 - (void)showHomeLinkMenuFromTab:(UIView *)tab feedback:(UIImpactFeedbackGenerator *)feedback;
 @end
@@ -278,13 +300,15 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
 }
 
 - (void)showHomeLinkMenuFromTab:(UIView *)tab feedback:(UIImpactFeedbackGenerator *)feedback {
-    if (tab.window == nil) return;
+    UIWindow *window = tab.window;
+    if (window == nil) return;
     NSURL *URL = YTKACEOpenLinkClipboardURL();
     if (URL == nil) return;
 
     UIViewController *presenter = YTKACEOpenLinkController(tab);
     if (presenter == nil || presenter.presentedViewController != nil) return;
-    UIViewController *menu = [UIViewController new];
+    YTKACEHomeLinkPopover *menu = [YTKACEHomeLinkPopover new];
+    menu.homeTab = tab;
     menu.modalPresentationStyle = UIModalPresentationPopover;
     menu.preferredContentSize = CGSizeMake(212, 48);
     menu.view.backgroundColor = UIColor.secondarySystemBackgroundColor;
@@ -312,8 +336,9 @@ static NSURL *YTKACEOpenLinkClipboardURL(void) {
 
     UIPopoverPresentationController *popover = menu.popoverPresentationController;
     popover.delegate = self;
-    popover.sourceView = tab;
-    popover.sourceRect = CGRectMake(CGRectGetMidX(tab.bounds), CGRectGetMinY(tab.bounds), 1, 1);
+    popover.sourceView = window;
+    CGRect anchor = CGRectMake(CGRectGetMidX(tab.bounds), CGRectGetMinY(tab.bounds), 1, 1);
+    popover.sourceRect = [tab convertRect:anchor toView:window];
     popover.permittedArrowDirections = UIPopoverArrowDirectionDown;
     [feedback impactOccurred];
     [presenter presentViewController:menu animated:NO completion:nil];
