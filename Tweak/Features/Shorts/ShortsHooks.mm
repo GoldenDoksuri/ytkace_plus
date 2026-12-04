@@ -599,19 +599,23 @@ static void YTKACEConfigureShortsRegularButton(UIView *host) {
         [button setImage:[UIImage systemImageNamed:@"play.rectangle"] forState:UIControlStateNormal];
         [button addTarget:YTKACEShortsDownloadTarget.sharedTarget action:@selector(openRegularTapped:)
          forControlEvents:UIControlEventTouchUpInside];
-        button.translatesAutoresizingMaskIntoConstraints = NO;
         [host addSubview:button];
-        UILayoutGuide *safeArea = host.safeAreaLayoutGuide;
-        [NSLayoutConstraint activateConstraints:@[
-            [button.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:12],
-            [button.topAnchor constraintEqualToAnchor:safeArea.topAnchor constant:64],
-            [button.widthAnchor constraintEqualToConstant:44],
-            [button.heightAnchor constraintEqualToConstant:44],
-        ]];
         objc_setAssociatedObject(host, YTKACEShortsRegularButtonAssociation, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    button.hidden = !show;
-    if (show) [host bringSubviewToFront:button];
+    CGRect safeArea = host.safeAreaLayoutGuide.layoutFrame;
+    const CGFloat size = 44.0;
+    const CGFloat margin = 12.0;
+    CGRect range = CGRectInset(safeArea, margin + size / 2.0, margin + size / 2.0);
+    button.hidden = !show || CGRectIsEmpty(range);
+    if (button == nil || button.hidden) return;
+
+    double horizontal = [YTKACEPreferenceObject(@"YTKACE.Preference.Shorts.RegularPlayerHorizontalPosition") doubleValue];
+    double vertical = [YTKACEPreferenceObject(@"YTKACE.Preference.Shorts.RegularPlayerVerticalPosition") doubleValue];
+    CGFloat x = CGRectGetMinX(range) + CGRectGetWidth(range) * MIN(100.0, MAX(0.0, horizontal)) / 100.0;
+    CGFloat y = CGRectGetMinY(range) + CGRectGetHeight(range) * MIN(100.0, MAX(0.0, vertical)) / 100.0;
+    button.bounds = CGRectMake(0, 0, size, size);
+    button.center = CGPointMake(x, y);
+    [host bringSubviewToFront:button];
 }
 
 static double YTKACEShortsDouble(id receiver, NSArray<NSString *> *names) {

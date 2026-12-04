@@ -98,6 +98,8 @@ void YTKACERegisterDefaults(void) {
         @"YTKACE.Preference.Shorts.LiveHidden": @NO,
         @"YTKACE.Preference.Shorts.ToRegular": @NO,
         @"YTKACE.Preference.Shorts.LiveToRegular": @NO,
+        @"YTKACE.Preference.Shorts.RegularPlayerHorizontalPosition": @100,
+        @"YTKACE.Preference.Shorts.RegularPlayerVerticalPosition": @10,
         @"YTKACE.Preference.Shorts.PostsHidden": @NO,
         @"YTKACE.Preference.Shorts.DownloadPosition": @0,
         @"YTKACE.Preference.Overlay.ProductsHidden": @NO,
