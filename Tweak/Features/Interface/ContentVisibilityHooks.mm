@@ -359,6 +359,7 @@ static IMP OriginalResourceImage;
 static IMP OriginalResourceImageBoost;
 extern "C" void YTKACEShortsTopBarChildMoved(UIView *view);
 extern "C" void YTKACEShortsConsiderActionView(UIView *view);
+extern "C" void YTKACEShortsActionContainerDidLayout(UIView *view);
 
 static __thread void *YTKACELoadingImageNode;
 static const void *YTKACEIconNameAssociation = &YTKACEIconNameAssociation;
@@ -2934,6 +2935,15 @@ static void YTKACEDisplayViewDidMove(UIView *receiver, SEL selector) {
     if (receiver.window != nil) YTKACEShortsTopBarChildMoved(receiver);
 }
 
+static IMP OriginalShortsActionContainerLayout;
+
+static void YTKACEShortsActionContainerLayout(UIView *receiver, SEL selector) {
+    if (OriginalShortsActionContainerLayout != NULL) {
+        ((void (*)(id, SEL))OriginalShortsActionContainerLayout)(receiver, selector);
+    }
+    YTKACEShortsActionContainerDidLayout(receiver);
+}
+
 
 
 
@@ -3745,6 +3755,10 @@ void YTKACEInstallContentVisibilityHooks(void) {
                               @"setAccessibilityIdentifier:",
                               (IMP)YTKACEDisplayViewSetIdentifier,
                               &OriginalDisplayViewSetIdentifier);
+    YTKACEInstallInstanceHook(@"_ASDisplayView",
+                              @"layoutSubviews",
+                              (IMP)YTKACEShortsActionContainerLayout,
+                              &OriginalShortsActionContainerLayout);
     YTKACEInstallInstanceHook(@"YTInnerTubeCollectionViewController",
                               @"addSectionsFromArray:",
                               (IMP)YTKACEAddSections,
