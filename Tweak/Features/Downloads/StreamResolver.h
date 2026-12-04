@@ -32,6 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)authorFromPlayerResponse:(id)playerResponse;
 + (NSString *)descriptionFromPlayerResponse:(id)playerResponse;
 + (nullable NSString *)videoIDFromPlayerResponse:(id)playerResponse;
++ (nullable NSNumber *)liveStatusFromPlayerResponse:(id)playerResponse;
 + (nullable NSURL *)thumbnailURLFromPlayerResponse:(id)playerResponse;
 @end
 

@@ -4,6 +4,9 @@
 #import "../../Runtime/Preferences.h"
 #import "../Downloads/DownloadCoordinator.h"
 #import "../Downloads/DownloadLog.h"
+#import "../Downloads/SABRDownloader.h"
+#import "../Downloads/StreamResolver.h"
+#import "../Interface/OpenLink.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
@@ -18,6 +21,9 @@ static const void *YTKACEShortsFillAssociation = &YTKACEShortsFillAssociation;
 static const void *YTKACEShortsSkipAssociation = &YTKACEShortsSkipAssociation;
 static const void *YTKACEShortsLastTimeAssociation = &YTKACEShortsLastTimeAssociation;
 static const void *YTKACEShortsDownloadAssociation = &YTKACEShortsDownloadAssociation;
+static const void *YTKACEShortsRegularButtonAssociation = &YTKACEShortsRegularButtonAssociation;
+static NSString *const YTKACEShortsRegularKey = @"YTKACE.Preference.Shorts.ToRegular";
+static NSString *const YTKACEShortsLiveRegularKey = @"YTKACE.Preference.Shorts.LiveToRegular";
 static const void *YTKACEShortsHiddenAssociation = &YTKACEShortsHiddenAssociation;
 static const void *YTKACEShortsDownloadConstraintsAssociation =
     &YTKACEShortsDownloadConstraintsAssociation;
@@ -525,7 +531,38 @@ static id YTKACEShortsPlayerResponseFromObject(id object) {
 @interface YTKACEShortsDownloadTarget : NSObject
 + (instancetype)sharedTarget;
 - (void)downloadTapped:(UIButton *)sender;
+- (void)openRegularTapped:(UIButton *)sender;
 @end
+
+static NSString *YTKACEShortsRegularVideoID(UIView *view) {
+    BOOL recordedEnabled = YTKACEFeatureEnabled(YTKACEShortsRegularKey);
+    BOOL liveEnabled = YTKACEFeatureEnabled(YTKACEShortsLiveRegularKey);
+    if (!recordedEnabled && !liveEnabled) return nil;
+
+    NSString *activeID = nil;
+    for (UIResponder *responder = view; responder != nil; responder = responder.nextResponder) {
+        id value = YTKACEShortsObject(responder, @"activeReelPlaybackVideoID");
+        if ([value isKindOfClass:NSString.class] && [value length] == 11) {
+            activeID = value;
+            break;
+        }
+    }
+    if (activeID != nil && recordedEnabled && liveEnabled) return activeID;
+    NSHashTable *visited = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    id response = YTKACEShortsResponseFromObject(view, visited, 0);
+    NSString *responseID = response == nil ? nil : [YTKACEStreamResolver videoIDFromPlayerResponse:response];
+    NSString *videoID = activeID ?: responseID;
+    if (videoID.length != 11) return nil;
+    if (recordedEnabled && liveEnabled) return videoID;
+
+    if (![videoID isEqualToString:responseID]) response = nil;
+    NSNumber *live = response == nil ? nil : [YTKACEStreamResolver liveStatusFromPlayerResponse:response];
+    if (live == nil) {
+        id cached = YTKACECachedPlayerResponse(videoID);
+        if (cached != nil) live = [YTKACEStreamResolver liveStatusFromPlayerResponse:cached];
+    }
+    return live != nil && (live.boolValue ? liveEnabled : recordedEnabled) ? videoID : nil;
+}
 
 @implementation YTKACEShortsDownloadTarget
 + (instancetype)sharedTarget {
@@ -542,7 +579,40 @@ static id YTKACEShortsPlayerResponseFromObject(id object) {
     [YTKACEDownloadCoordinator.sharedCoordinator
         showShortsDownloadMenuFromView:sender];
 }
+- (void)openRegularTapped:(UIButton *)sender {
+    NSString *videoID = YTKACEShortsRegularVideoID(sender.superview);
+    if (videoID != nil) YTKACEOpenRegularVideo(videoID, sender);
+}
 @end
+
+static void YTKACEConfigureShortsRegularButton(UIView *host) {
+    if (host == nil) return;
+    UIButton *button = objc_getAssociatedObject(host, YTKACEShortsRegularButtonAssociation);
+    BOOL show = !YTKACEShortsNewFullscreenActive() && YTKACEShortsRegularVideoID(host) != nil;
+    if (show && button == nil) {
+        button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.accessibilityIdentifier = @"YTKACE Shorts Regular Player";
+        button.accessibilityLabel = YTKACELocalized(@"Open in Regular Player");
+        button.tintColor = UIColor.whiteColor;
+        button.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+        button.layer.cornerRadius = 22.0;
+        [button setImage:[UIImage systemImageNamed:@"play.rectangle"] forState:UIControlStateNormal];
+        [button addTarget:YTKACEShortsDownloadTarget.sharedTarget action:@selector(openRegularTapped:)
+         forControlEvents:UIControlEventTouchUpInside];
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        [host addSubview:button];
+        UILayoutGuide *safeArea = host.safeAreaLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [button.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:12],
+            [button.topAnchor constraintEqualToAnchor:safeArea.topAnchor constant:64],
+            [button.widthAnchor constraintEqualToConstant:44],
+            [button.heightAnchor constraintEqualToConstant:44],
+        ]];
+        objc_setAssociatedObject(host, YTKACEShortsRegularButtonAssociation, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    button.hidden = !show;
+    if (show) [host bringSubviewToFront:button];
+}
 
 static double YTKACEShortsDouble(id receiver, NSArray<NSString *> *names) {
     for (NSString *name in names) {
@@ -856,6 +926,7 @@ static void YTKACEConfigureReelView(UIView *receiver, BOOL showDownload) {
         else if (container == nil && downloadHost != nil &&
                  ![NSStringFromClass(downloadHost.class) containsString:@"ReelWatchPlaybackOverlayView"]) downloadHost = nil;
     }
+    if (showDownload && visibleHost) YTKACEConfigureShortsRegularButton(downloadHost);
     UIButton *download = objc_getAssociatedObject(
         downloadHost, YTKACEShortsDownloadAssociation);
     if (showDownload && visibleHost && downloadHost != nil &&

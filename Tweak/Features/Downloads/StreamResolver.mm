@@ -401,6 +401,16 @@ static YTKACEStreamOption *YTKACEOptionFromFormat(id format, BOOL adaptive) {
     return [videoID isKindOfClass:NSString.class] ? videoID : nil;
 }
 
++ (NSNumber *)liveStatusFromPlayerResponse:(id)playerResponse {
+    id details = YTKACEVideoDetails(playerResponse);
+    @try {
+        id value = [details valueForKey:@"isLive"];
+        return [value isKindOfClass:NSNumber.class] ? value : nil;
+    } @catch (__unused NSException *exception) {
+        return nil;
+    }
+}
+
 + (NSURL *)thumbnailURLFromPlayerResponse:(id)playerResponse {
     id details = YTKACEVideoDetails(playerResponse);
     id thumbnail = YTKACEStreamObject(details, @[@"thumbnail"]);

@@ -2094,6 +2094,12 @@ static NSDictionary *YTKACEFeedDefinition(void) {
 static NSDictionary *YTKACEShortsOptionsDefinition(void) {
     return YTKACEPageDefinition(@"shorts", @"Shorts", @[
         @[
+            YTKACEToggleDetail(@"Shorts to Regular Videos",
+                               @"Show a button to open recorded Shorts in the regular video player.",
+                               @"YTKACE.Preference.Shorts.ToRegular"),
+            YTKACEToggleDetail(@"Shorts Live to Regular Player",
+                               @"Show a button to open live streams from Shorts in the regular video player.",
+                               @"YTKACE.Preference.Shorts.LiveToRegular"),
             YTKACEToggleDetail(@"Shorts Progress Bar", @"Show a thin progress line at the bottom of Shorts.", @"shortsProgress"),
             YTKACEToggle(@"Auto-Scroll to Next Short", @"autoSkipShorts", @"", @""),
             YTKACEPicker(@"Auto-Scroll Delay", @"YTKACE.Preference.Shorts.AutoScrollDelay",

@@ -106,21 +106,36 @@ static UIViewController *YTKACEOpenLinkController(UIView *view) {
     return view.window.rootViewController;
 }
 
-static void YTKACEOpenLinkURL(NSURL *URL, UIView *view) {
-    id command = YTKACEOpenLinkCommand(URL);
+static BOOL YTKACESendOpenLinkCommand(id command, UIView *view) {
     Class eventClass = NSClassFromString(@"YTCommandResponderEvent");
     SEL eventSelector = @selector(eventWithCommand:fromView:displayTitle:firstResponder:);
     if (command != nil && [eventClass respondsToSelector:eventSelector]) {
         @try {
             id event = ((id (*)(id, SEL, id, id, id, id))objc_msgSend)(
                 eventClass, eventSelector, command, view, nil, YTKACEOpenLinkController(view));
-            if (event != nil) {
+            if ([event respondsToSelector:@selector(send)]) {
                 ((void (*)(id, SEL))objc_msgSend)(event, @selector(send));
-                YTKACEDebugLog(@"openlink", @"sent command for %@", URL.absoluteString);
-                return;
+                return YES;
             }
         } @catch (__unused NSException *exception) {
         }
+    }
+    return NO;
+}
+
+BOOL YTKACEOpenRegularVideo(NSString *videoID, UIView *view) {
+    if (videoID.length != 11 || view.window == nil) return NO;
+    id endpoint = YTKACEOpenLinkMessage(@"YTIWatchEndpoint");
+    id command = YTKACEOpenLinkMessage(@"YTICommand");
+    return YTKACEOpenLinkSet(endpoint, videoID, @"videoId") &&
+        YTKACEOpenLinkSet(command, endpoint, @"watchEndpoint") &&
+        YTKACESendOpenLinkCommand(command, view);
+}
+
+static void YTKACEOpenLinkURL(NSURL *URL, UIView *view) {
+    if (YTKACESendOpenLinkCommand(YTKACEOpenLinkCommand(URL), view)) {
+        YTKACEDebugLog(@"openlink", @"sent command for %@", URL.absoluteString);
+        return;
     }
     // Channel handles and anything else: hand the link to the app directly.
     id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
