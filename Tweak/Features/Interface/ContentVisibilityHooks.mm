@@ -358,6 +358,7 @@ static IMP OriginalLocalImage;
 static IMP OriginalResourceImage;
 static IMP OriginalResourceImageBoost;
 extern "C" void YTKACEShortsTopBarChildMoved(UIView *view);
+extern "C" void YTKACEShortsConsiderActionView(UIView *view);
 
 static __thread void *YTKACELoadingImageNode;
 static const void *YTKACEIconNameAssociation = &YTKACEIconNameAssociation;
@@ -2928,6 +2929,7 @@ static void YTKACEDisplayViewDidMove(UIView *receiver, SEL selector) {
     }
     YTKACEApplyContentVisibility(receiver);
     YTKACEConsiderProductDisplayView(receiver, receiver.accessibilityIdentifier);
+    YTKACEShortsConsiderActionView(receiver);
     YTKACEReturnDislikeConsiderView(receiver);
     if (receiver.window != nil) YTKACEShortsTopBarChildMoved(receiver);
 }
@@ -2961,6 +2963,7 @@ static void YTKACEDisplayViewSetIdentifier(UIView *receiver,
     }
     YTKACEApplyContentVisibility(receiver);
     YTKACEConsiderProductDisplayView(receiver, identifier);
+    YTKACEShortsConsiderActionView(receiver);
 }
 
 BOOL YTKACEHomeTabsLayoutActive(void);

@@ -84,7 +84,7 @@ static NSArray<NSArray<NSString *> *> *YTKACEShortsRules(void) {
             @[@"YTKACE.Preference.Shorts.ShareHidden", @"id.reel_share_button"],
             @[@"YTKACE.Preference.Shorts.CommentsHidden", @"id.reel_comment_button"],
             @[@"YTKACE.Preference.Shorts.LikeHidden", @"id.reel_like_button"],
-            @[@"YTKACE.Preference.Shorts.SaveHidden"]
+            @[@"YTKACE.Preference.Shorts.SaveHidden", @"id.reel_save_button", @"id.reel_bookmark_button"]
         ];
     });
     return rules;
@@ -174,6 +174,26 @@ static void YTKACEApplyShortsActionVisibility(UIView *view) {
     YTKACERailMetrics metrics = {0.0, 0.0, 0.0, NO};
     YTKACECollectRailMetrics(view, view, &metrics);
     YTKACEApplyShortsVisibilityWalk(view, view, &metrics);
+}
+
+extern "C" void YTKACEShortsConsiderActionView(UIView *view) {
+    NSString *identifier = view.accessibilityIdentifier.lowercaseString ?: @"";
+    if (YTKACEIsIdentifiedRailButton(identifier)) {
+        if (YTKACEShortsActionHidden(view, view, NULL)) YTKACESetShortsHidden(view, YES);
+        return;
+    }
+    if (identifier.length != 0 || view.accessibilityLabel.length == 0 ||
+        CGRectIsEmpty(view.bounds) || !YTKACEFeatureEnabled(@"YTKACE.Preference.Shorts.SaveHidden")) return;
+
+    // Depending on the YouTube version, Save has only a label and rail geometry.
+    for (UIView *root = view.superview; root != nil; root = root.superview) {
+        if (![root.accessibilityIdentifier isEqualToString:@"id.reel_overlay"] &&
+            ![NSStringFromClass(root.class) isEqualToString:@"YTReelContainerView"]) continue;
+        YTKACERailMetrics metrics = {0.0, 0.0, 0.0, NO};
+        YTKACECollectRailMetrics(root, root, &metrics);
+        if (YTKACEShortsActionHidden(view, root, &metrics)) YTKACESetShortsHidden(view, YES);
+        return;
+    }
 }
 
 static BOOL YTKACEIsShortsActionIdentifier(NSString *identifier) {

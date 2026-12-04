@@ -797,8 +797,9 @@ static void YTKACEShortsDislikeShow(UIView *likeView, NSNumber *count) {
     if (node == nil) return;
     UIView *view = YTKACEDislikeGet(node, @"view");
     UILabel *label = [view viewWithTag:YTKACEShortsDislikeLabelTag];
-    label.text = count != nil ? YTKACEDislikeText(count.longLongValue) : YTKACELocalized(@"Dislike");
-    view.accessibilityLabel = count != nil ? [NSString stringWithFormat:@"%@ dislikes", label.text] : label.text;
+    label.text = count != nil ? YTKACEDislikeText(count.longLongValue) : nil;
+    view.accessibilityLabel = count != nil ? [NSString stringWithFormat:@"%@ dislikes", label.text]
+                                          : YTKACELocalized(@"Dislike");
     NSString *videoID = objc_getAssociatedObject(likeView, YTKACEDislikeVideoAssociation);
     objc_setAssociatedObject(view, YTKACEShortsViewVideoAssociation, videoID, OBJC_ASSOCIATION_COPY_NONATOMIC);
     ((UIImageView *)[view viewWithTag:YTKACEShortsDislikeIconTag]).image =
@@ -877,8 +878,6 @@ void YTKACEReturnDislikeConsiderView(UIView *view) {
     if (videoID.length == 0) return;
     if (!shorts) YTKACECurrentWatchVideo = [videoID copy];
     objc_setAssociatedObject(view, YTKACEDislikeVideoAssociation, videoID, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    // Shorts: make room right away so the button doesn't pop in after the fetch.
-    if (shorts) YTKACEShortsDislikeShow(view, nil);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         YTKACEDislikeCounts = [NSCache new];
@@ -886,9 +885,10 @@ void YTKACEReturnDislikeConsiderView(UIView *view) {
         YTKACEDislikeWaiting = [NSMutableDictionary dictionary];
     });
     NSNumber *cached = [YTKACEDislikeCounts objectForKey:videoID];
+    // Reserve the Shorts button and use a cached count on its first update.
+    if (shorts) YTKACEShortsDislikeShow(view, cached);
     if (cached != nil) {
-        if (shorts) YTKACEShortsDislikeShow(view, cached);
-        else YTKACEDislikeShow(view, cached);
+        if (!shorts) YTKACEDislikeShow(view, cached);
         return;
     }
     BOOL first;
