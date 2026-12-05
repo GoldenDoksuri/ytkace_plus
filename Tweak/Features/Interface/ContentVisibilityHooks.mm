@@ -3631,6 +3631,9 @@ static void YTKACEWatchNextAddSections(id receiver, SEL selector, id sections) {
 static IMP OriginalWatchNextPortraitDidLayout;
 static IMP OriginalWatchNextPortraitTransition;
 static IMP OriginalWatchNextPortraitContainerWidth;
+static IMP OriginalWatchNextPortraitSizeTransition;
+static NSInteger YTKACEWatchThumbnailLayout;
+static CGFloat YTKACEThumbnailTargetWidth;
 static NSTimeInterval YTKACEThumbnailTraceStarted;
 static NSUInteger YTKACEThumbnailTraceGeneration;
 static BOOL YTKACEThumbnailTraceScheduled;
@@ -3665,20 +3668,37 @@ static BOOL YTKACEThumbnailTraceActive(void) {
            NSProcessInfo.processInfo.systemUptime - YTKACEThumbnailTraceStarted <= 1.5;
 }
 
+static void YTKACEThumbnailBeginPortrait(CGFloat width, NSString *source) {
+    if (width <= 0) return;
+    YTKACEThumbnailTargetWidth = width;
+    if (YTKACEThumbnailTraceActive()) return;
+    YTKACEThumbnailTraceStarted = NSProcessInfo.processInfo.systemUptime;
+    YTKACEThumbnailTraceGeneration++;
+    YTKACEThumbnailTraceScheduled = NO;
+    YTKACEThumbnailTraceLastSample = YTKACEDebugLogsEnabled() ? [NSMutableDictionary dictionary] : nil;
+    YTKACEDebugLog(@"thumbnail-trace", @"early portrait width trial source=%@ target=%.0f", source, width);
+}
+
+static void YTKACEWatchNextPortraitSizeTransition(UIViewController *receiver, SEL selector, CGSize size,
+                                                 id<UIViewControllerTransitionCoordinator> coordinator) {
+    if (YTKACEWatchThumbnailLayout == 3 && size.width < size.height) {
+        YTKACEThumbnailBeginPortrait(size.width, @"size transition");
+    }
+    ((void (*)(id, SEL, CGSize, id))OriginalWatchNextPortraitSizeTransition)(receiver, selector, size, coordinator);
+}
+
 static void YTKACEWatchNextPortraitContainerWidth(UIViewController *receiver, SEL selector, id config, double width) {
     if (YTKACEThumbnailTraceActive() &&
         [receiver isKindOfClass:NSClassFromString(@"YTWatchNextResultsViewController")]) {
         UIView *view = receiver.viewIfLoaded;
         UIWindow *window = view.window;
-        if (YTKACEWatchNextIsPortraitWindow(window)) {
-            UICollectionView *list = YTKACEWatchNextFindList(view);
-            CGFloat windowWidth = CGRectGetWidth(window.bounds);
-            CGFloat listWidth = list != nil ? CGRectGetWidth(list.bounds) : 0;
-            CGFloat portraitWidth = listWidth > 0 && listWidth <= windowWidth + 1 ? listWidth : windowWidth;
+        if (YTKACEThumbnailTargetWidth > 0) {
             double originalWidth = width;
-            if (width > portraitWidth + 1) width = portraitWidth;
-            YTKACEDebugLog(@"thumbnail-trace", @"card layout width input=%.0f applied=%.0f list=%.0f window=%.0f",
-                          originalWidth, width, listWidth, windowWidth);
+            if (width > YTKACEThumbnailTargetWidth + 1) width = YTKACEThumbnailTargetWidth;
+            YTKACEDebugLog(@"thumbnail-trace", @"card layout width t=%.0fms input=%.0f applied=%.0f target=%.0f window=%.0fx%.0f",
+                          (NSProcessInfo.processInfo.systemUptime - YTKACEThumbnailTraceStarted) * 1000,
+                          originalWidth, width, YTKACEThumbnailTargetWidth, window.bounds.size.width,
+                          window.bounds.size.height);
         }
     }
     ((void (*)(id, SEL, id, double))OriginalWatchNextPortraitContainerWidth)(receiver, selector, config, width);
@@ -3837,14 +3857,16 @@ static void YTKACEWatchNextPortraitDidLayout(UIViewController *receiver, SEL sel
 }
 
 static void YTKACEWatchNextPortraitTransition(id receiver, SEL selector, NSInteger next, NSInteger previous) {
+    YTKACEWatchThumbnailLayout = next;
     if (previous == 3 && next == 2) {
-        YTKACEThumbnailTraceStarted = NSProcessInfo.processInfo.systemUptime;
-        YTKACEThumbnailTraceGeneration++;
-        YTKACEThumbnailTraceScheduled = NO;
-        YTKACEThumbnailTraceLastSample = YTKACEDebugLogsEnabled() ? [NSMutableDictionary dictionary] : nil;
-        YTKACEDebugLog(@"thumbnail-trace", @"fullscreen to watch page, portrait layout width trial");
-    } else if (next != 2) {
+        if (!YTKACEThumbnailTraceActive() && [receiver isKindOfClass:UIViewController.class]) {
+            UIViewController *controller = receiver;
+            CGSize windowSize = controller.viewIfLoaded.window.bounds.size;
+            YTKACEThumbnailBeginPortrait(MIN(windowSize.width, windowSize.height), @"fullscreen exit");
+        }
+    } else if (next != 2 && next != previous) {
         YTKACEThumbnailTraceStarted = 0;
+        YTKACEThumbnailTargetWidth = 0;
         YTKACEThumbnailTraceGeneration++;
     }
     ((void (*)(id, SEL, NSInteger, NSInteger))OriginalWatchNextPortraitTransition)(receiver, selector, next, previous);
@@ -3941,6 +3963,8 @@ void YTKACEInstallContentVisibilityHooks(void) {
         [NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] isEqualToString:@"21.47.6"]) {
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"watchViewWillTransitionToLayout:fromLayout:",
                                   (IMP)YTKACEWatchNextPortraitTransition, &OriginalWatchNextPortraitTransition);
+        YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewWillTransitionToSize:withTransitionCoordinator:",
+                                  (IMP)YTKACEWatchNextPortraitSizeTransition, &OriginalWatchNextPortraitSizeTransition);
         YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"viewDidLayoutSubviews",
                                   (IMP)YTKACEWatchNextPortraitDidLayout, &OriginalWatchNextPortraitDidLayout);
         YTKACEInstallInstanceHook(@"YTInnerTubeCollectionViewController",
