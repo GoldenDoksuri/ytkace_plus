@@ -101,6 +101,9 @@ static NSString *YTKACEPlaylistIDFromText(NSString *text) {
 
 - (NSArray<NSString *> *)mainRows {
     NSMutableArray<NSString *> *rows = [@[@"labels", @"homeLink", @"shorts", @"frosted"] mutableCopy];
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        [rows insertObject:@"portrait" atIndex:1];
+    }
     [rows addObject:@"tint"];
     [rows addObject:@"tintColor"];
     return rows;
@@ -279,10 +282,12 @@ willDisplayHeaderView:(UIView *)view
 
     if (indexPath.section == 0) {
         NSDictionary *titles = @{@"labels": YTKACELocalized(@"Hide Tab Labels"),
+                                 @"portrait": YTKACELocalized(@"Keep Tabs in Portrait"),
                                  @"homeLink": YTKACELocalized(@"Hold Home for Copied Link"),
                                  @"shorts": YTKACELocalized(@"Don't Open App in Shorts"),
                                  };
         NSDictionary *keys = @{@"labels": @"YTKACE.Preference.Tabs.LabelsHidden",
+                               @"portrait": @"YTKACE.Preference.Feed.HomePortraitOnly",
                                @"homeLink": @"YTKACE.Preference.Tabs.HoldHomeOpenLink",
                                @"shorts": @"YTKACE.Preference.Shorts.PreventAutoOpen",
                                };
