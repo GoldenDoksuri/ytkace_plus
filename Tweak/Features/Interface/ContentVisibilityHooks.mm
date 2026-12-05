@@ -3702,7 +3702,86 @@ static void YTKACEComboViewContentInset(UIView *receiver, SEL selector) {
                    list.contentOffset.y);
 }
 
+static NSString *const YTKACEHomePortraitKey = @"YTKACE.Preference.Feed.HomePortraitOnly";
+static __weak UIViewController *YTKACEVisibleHomeController;
+static IMP OriginalHomePortraitAppOrientations;
+static IMP OriginalHomePortraitFeedDidAppear;
+static IMP OriginalHomePortraitFeedWillDisappear;
+static IMP OriginalHomePortraitWatchDidDisappear;
+
+static BOOL YTKACEHomePortraitApplies(UIWindow *window) {
+    if (window == nil || !YTKACEFeatureEnabled(YTKACEHomePortraitKey)) return NO;
+    UIView *feed = YTKACEVisibleHomeController.viewIfLoaded;
+    if (feed.window != window || feed.hidden) return NO;
+
+    // An expanded watch page or another overlay can cover Home without a
+    // Home controller appearance callback.
+    CGPoint center = CGPointMake(CGRectGetMidX(feed.bounds), CGRectGetMidY(feed.bounds));
+    UIView *hit = [window hitTest:[feed convertPoint:center toView:window] withEvent:nil];
+    return hit == feed || [hit isDescendantOfView:feed];
+}
+
+static UIInterfaceOrientationMask YTKACEHomePortraitAppOrientations(UIApplication *app, SEL selector, UIWindow *window) {
+    UIInterfaceOrientationMask original =
+        ((UIInterfaceOrientationMask (*)(id, SEL, UIWindow *))OriginalHomePortraitAppOrientations)(app, selector, window);
+    if ((original & UIInterfaceOrientationMaskPortrait) != 0 && YTKACEHomePortraitApplies(window)) {
+        YTKACEDebugLog(@"home-portrait", @"Home orientation mask %lu -> portrait", (unsigned long)original);
+        return UIInterfaceOrientationMaskPortrait;
+    }
+    return original;
+}
+
+static void YTKACEHomePortraitRefresh(void) {
+    if (@available(iOS 16.0, *)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIWindow *window = YTKACEVisibleHomeController.viewIfLoaded.window;
+            UIWindowScene *scene = window.windowScene;
+            if (scene == nil || !YTKACEHomePortraitApplies(window)) return;
+            [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+            if (!UIInterfaceOrientationIsLandscape(scene.interfaceOrientation)) return;
+            UIWindowSceneGeometryPreferencesIOS *geometry = [[UIWindowSceneGeometryPreferencesIOS alloc]
+                initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait];
+            [scene requestGeometryUpdateWithPreferences:geometry errorHandler:^(NSError *error) {
+                YTKACEDebugLog(@"home-portrait", @"portrait request failed: %@", error.localizedDescription);
+            }];
+        });
+    }
+}
+
+static void YTKACEHomePortraitFeedDidAppear(UIViewController *receiver, SEL selector, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))OriginalHomePortraitFeedDidAppear)(receiver, selector, animated);
+    if (YTKACEShortsSurface(receiver) == YTKACEFeedSurfaceHome) {
+        YTKACEVisibleHomeController = receiver;
+        YTKACEHomePortraitRefresh();
+    }
+}
+
+static void YTKACEHomePortraitFeedWillDisappear(UIViewController *receiver, SEL selector, BOOL animated) {
+    if (YTKACEVisibleHomeController == receiver) {
+        YTKACEVisibleHomeController = nil;
+        if (@available(iOS 16.0, *)) {
+            [receiver.viewIfLoaded.window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+        }
+    }
+    ((void (*)(id, SEL, BOOL))OriginalHomePortraitFeedWillDisappear)(receiver, selector, animated);
+}
+
+static void YTKACEHomePortraitWatchDidDisappear(UIViewController *receiver, SEL selector, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))OriginalHomePortraitWatchDidDisappear)(receiver, selector, animated);
+    YTKACEHomePortraitRefresh();
+}
+
 void YTKACEInstallContentVisibilityHooks(void) {
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        YTKACEInstallInstanceHook(@"UIApplication", @"supportedInterfaceOrientationsForWindow:",
+                                  (IMP)YTKACEHomePortraitAppOrientations, &OriginalHomePortraitAppOrientations);
+        YTKACEInstallInstanceHook(@"YTAppCollectionViewController", @"viewDidAppear:",
+                                  (IMP)YTKACEHomePortraitFeedDidAppear, &OriginalHomePortraitFeedDidAppear);
+        YTKACEInstallInstanceHook(@"YTAppCollectionViewController", @"viewWillDisappear:",
+                                  (IMP)YTKACEHomePortraitFeedWillDisappear, &OriginalHomePortraitFeedWillDisappear);
+        YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewDidDisappear:",
+                                  (IMP)YTKACEHomePortraitWatchDidDisappear, &OriginalHomePortraitWatchDidDisappear);
+    }
     YTKACEInstallInstanceHook(@"YTHeaderContentComboView", @"updateCollectionViewContentInset",
                               (IMP)YTKACEComboViewContentInset, &OriginalComboViewContentInset);
     YTKACEInstallInstanceHook(@"YTHeaderContentComboViewController", @"updateCollectionViewInsetsIfNeeded",
