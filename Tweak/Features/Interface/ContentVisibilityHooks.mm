@@ -5,6 +5,7 @@
 #import "AiSList.h"
 
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
@@ -3631,6 +3632,7 @@ static IMP OriginalWatchNextPortraitDidLayout;
 static IMP OriginalWatchNextPortraitTransition;
 static NSInteger YTKACEWatchLayoutMode;
 static NSTimeInterval YTKACEWatchPortraitRefreshUntil;
+static NSTimeInterval YTKACEWatchPortraitThumbnailUntil;
 static int YTKACEWatchWidePortraitState = -1;
 static __weak UIWindow *YTKACEWatchWidePortraitWindow;
 
@@ -3669,9 +3671,28 @@ static BOOL YTKACEWatchNextIsPortraitWindow(UIWindow *window) {
     return window != nil && CGRectGetWidth(window.bounds) < CGRectGetHeight(window.bounds);
 }
 
+static void YTKACEWatchNextFinishThumbnailResize(CALayer *layer) {
+    for (NSString *key in layer.animationKeys) {
+        CAAnimation *animation = [layer animationForKey:key];
+        if (![animation isKindOfClass:CAPropertyAnimation.class]) continue;
+        NSString *path = ((CAPropertyAnimation *)animation).keyPath;
+        if ([path isEqualToString:@"bounds"] || [path hasPrefix:@"bounds."] ||
+            [path isEqualToString:@"position"] || [path hasPrefix:@"position."] ||
+            [path isEqualToString:@"path"]) {
+            [layer removeAnimationForKey:key];
+        }
+    }
+    if (layer.mask != nil) YTKACEWatchNextFinishThumbnailResize(layer.mask);
+    for (CALayer *child in layer.sublayers) {
+        YTKACEWatchNextFinishThumbnailResize(child);
+    }
+}
+
 static void YTKACEWatchNextPortraitDidLayout(UIViewController *receiver, SEL selector) {
     ((void (*)(id, SEL))OriginalWatchNextPortraitDidLayout)(receiver, selector);
-    if (YTKACEWatchLayoutMode != 2 || YTKACEWatchWidePortraitState >= 0) return;
+    BOOL learnPortraitState = YTKACEWatchWidePortraitState < 0;
+    BOOL finishThumbnailResize = NSProcessInfo.processInfo.systemUptime < YTKACEWatchPortraitThumbnailUntil;
+    if (YTKACEWatchLayoutMode != 2 || (!learnPortraitState && !finishThumbnailResize)) return;
     UIView *view = receiver.viewIfLoaded;
     UIWindow *window = view.window;
     if (!YTKACEWatchNextIsPortraitWindow(window)) return;
@@ -3681,12 +3702,16 @@ static void YTKACEWatchNextPortraitDidLayout(UIViewController *receiver, SEL sel
         if (width < CGRectGetWidth(list.bounds) * 0.9) continue;
         UIView *thumbnail = YTKACEWatchNextFindThumbnail(cell.contentView, 8);
         if (thumbnail == nil || CGRectGetWidth([thumbnail convertRect:thumbnail.bounds toView:cell]) < width * 0.9) continue;
-        int state = YTKACEWatchNextElementsOrientation(YTKACEWatchNextElementsCollector());
-        if (state >= 0) {
-            YTKACEWatchWidePortraitState = state;
-            YTKACEWatchWidePortraitWindow = window;
+        if (finishThumbnailResize) YTKACEWatchNextFinishThumbnailResize(thumbnail.layer);
+        if (learnPortraitState) {
+            int state = YTKACEWatchNextElementsOrientation(YTKACEWatchNextElementsCollector());
+            if (state >= 0) {
+                YTKACEWatchWidePortraitState = state;
+                YTKACEWatchWidePortraitWindow = window;
+            }
+            learnPortraitState = NO;
         }
-        break;
+        if (!finishThumbnailResize) break;
     }
 }
 
@@ -3718,8 +3743,10 @@ static void YTKACEWatchNextPortraitTransition(id receiver, SEL selector, NSInteg
     // On YouTube 21.47.6, layout 3 is fullscreen and layout 2 is the watch page.
     if (previous == 3 && next == 2) {
         YTKACEWatchPortraitRefreshUntil = NSProcessInfo.processInfo.systemUptime + 1.5;
+        YTKACEWatchPortraitThumbnailUntil = YTKACEWatchPortraitRefreshUntil;
     } else if (next != 2) {
         YTKACEWatchPortraitRefreshUntil = 0;
+        YTKACEWatchPortraitThumbnailUntil = 0;
         if (next != 3) {
             YTKACEWatchWidePortraitState = -1;
             YTKACEWatchWidePortraitWindow = nil;
