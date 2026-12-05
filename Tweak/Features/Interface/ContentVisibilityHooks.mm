@@ -3705,12 +3705,16 @@ static void YTKACEComboViewContentInset(UIView *receiver, SEL selector) {
 static NSString *const YTKACEHomePortraitKey = @"YTKACE.Preference.Feed.HomePortraitOnly";
 static __weak UIViewController *YTKACEVisibleHomeController;
 static IMP OriginalHomePortraitAppOrientations;
+static IMP OriginalHomePortraitRootOrientations;
 static IMP OriginalHomePortraitFeedDidAppear;
 static IMP OriginalHomePortraitFeedWillDisappear;
 static IMP OriginalHomePortraitWatchDidDisappear;
+static IMP OriginalHomePortraitWatchLayoutTransition;
+static NSInteger YTKACEHomePortraitWatchLayout;
 
 static BOOL YTKACEHomePortraitApplies(UIWindow *window) {
     if (window == nil || !YTKACEFeatureEnabled(YTKACEHomePortraitKey)) return NO;
+    if (YTKACEHomePortraitWatchLayout == 2 || YTKACEHomePortraitWatchLayout == 3) return NO;
     UIView *feed = YTKACEVisibleHomeController.viewIfLoaded;
     if (feed.window != window || feed.hidden) return NO;
 
@@ -3721,12 +3725,29 @@ static BOOL YTKACEHomePortraitApplies(UIWindow *window) {
     return hit == feed || [hit isDescendantOfView:feed];
 }
 
+static UIInterfaceOrientationMask YTKACEHomePortraitMask(UIInterfaceOrientationMask original, UIWindow *window, NSString *source) {
+    if (!YTKACEFeatureEnabled(YTKACEHomePortraitKey)) return original;
+    BOOL applies = YTKACEHomePortraitApplies(window);
+    UIInterfaceOrientationMask result = applies ? UIInterfaceOrientationMaskPortrait : original;
+    YTKACEDebugLog(@"home-portrait", @"%@ mask %lu -> %lu home=%d watch=%ld", source,
+                  (unsigned long)original, (unsigned long)result,
+                  YTKACEVisibleHomeController.viewIfLoaded.window == window && window != nil,
+                  (long)YTKACEHomePortraitWatchLayout);
+    return result;
+}
+
 static UIInterfaceOrientationMask YTKACEHomePortraitAppOrientations(UIApplication *app, SEL selector, UIWindow *window) {
     UIInterfaceOrientationMask original =
         ((UIInterfaceOrientationMask (*)(id, SEL, UIWindow *))OriginalHomePortraitAppOrientations)(app, selector, window);
-    if ((original & UIInterfaceOrientationMaskPortrait) != 0 && YTKACEHomePortraitApplies(window)) {
-        YTKACEDebugLog(@"home-portrait", @"Home orientation mask %lu -> portrait", (unsigned long)original);
-        return UIInterfaceOrientationMaskPortrait;
+    return YTKACEHomePortraitMask(original, window, @"application");
+}
+
+static UIInterfaceOrientationMask YTKACEHomePortraitRootOrientations(UIViewController *root, SEL selector) {
+    UIInterfaceOrientationMask original =
+        ((UIInterfaceOrientationMask (*)(id, SEL))OriginalHomePortraitRootOrientations)(root, selector);
+    UIWindow *window = root.viewIfLoaded.window;
+    if (window.rootViewController == root) {
+        return YTKACEHomePortraitMask(original, window, @"root");
     }
     return original;
 }
@@ -3750,7 +3771,16 @@ static void YTKACEHomePortraitRefresh(void) {
 
 static void YTKACEHomePortraitFeedDidAppear(UIViewController *receiver, SEL selector, BOOL animated) {
     ((void (*)(id, SEL, BOOL))OriginalHomePortraitFeedDidAppear)(receiver, selector, animated);
-    if (YTKACEShortsSurface(receiver) == YTKACEFeedSurfaceHome) {
+    YTKACEFeedSurface surface = YTKACEShortsSurface(receiver);
+    UIViewController *root = receiver.viewIfLoaded.window.rootViewController;
+    if (root != nil && OriginalHomePortraitRootOrientations == NULL && root.class != UIViewController.class) {
+        BOOL installed = YTKACEInstallInstanceHook(NSStringFromClass(root.class), @"supportedInterfaceOrientations",
+                                                   (IMP)YTKACEHomePortraitRootOrientations, &OriginalHomePortraitRootOrientations);
+        YTKACEDebugLog(@"home-portrait", @"root=%@ orientation hook=%d", NSStringFromClass(root.class), installed);
+    }
+    YTKACEDebugLog(@"home-portrait", @"feed appeared %@ surface=%lu enabled=%d", NSStringFromClass(receiver.class),
+                  (unsigned long)surface, YTKACEFeatureEnabled(YTKACEHomePortraitKey));
+    if (surface == YTKACEFeedSurfaceHome) {
         YTKACEVisibleHomeController = receiver;
         YTKACEHomePortraitRefresh();
     }
@@ -3768,7 +3798,19 @@ static void YTKACEHomePortraitFeedWillDisappear(UIViewController *receiver, SEL 
 
 static void YTKACEHomePortraitWatchDidDisappear(UIViewController *receiver, SEL selector, BOOL animated) {
     ((void (*)(id, SEL, BOOL))OriginalHomePortraitWatchDidDisappear)(receiver, selector, animated);
+    YTKACEHomePortraitWatchLayout = 0;
     YTKACEHomePortraitRefresh();
+}
+
+static void YTKACEHomePortraitWatchLayoutTransition(id receiver, SEL selector, NSInteger next, NSInteger previous) {
+    YTKACEHomePortraitWatchLayout = next;
+    ((void (*)(id, SEL, NSInteger, NSInteger))OriginalHomePortraitWatchLayoutTransition)(receiver, selector, next, previous);
+    if (next == 1 && previous != 1 && YTKACEFeatureEnabled(YTKACEHomePortraitKey)) {
+        YTKACEHomePortraitRefresh();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (YTKACEHomePortraitWatchLayout == 1) YTKACEHomePortraitRefresh();
+        });
+    }
 }
 
 void YTKACEInstallContentVisibilityHooks(void) {
@@ -3781,6 +3823,8 @@ void YTKACEInstallContentVisibilityHooks(void) {
                                   (IMP)YTKACEHomePortraitFeedWillDisappear, &OriginalHomePortraitFeedWillDisappear);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewDidDisappear:",
                                   (IMP)YTKACEHomePortraitWatchDidDisappear, &OriginalHomePortraitWatchDidDisappear);
+        YTKACEInstallInstanceHook(@"YTWatchViewController", @"watchViewWillTransitionToLayout:fromLayout:",
+                                  (IMP)YTKACEHomePortraitWatchLayoutTransition, &OriginalHomePortraitWatchLayoutTransition);
     }
     YTKACEInstallInstanceHook(@"YTHeaderContentComboView", @"updateCollectionViewContentInset",
                               (IMP)YTKACEComboViewContentInset, &OriginalComboViewContentInset);
