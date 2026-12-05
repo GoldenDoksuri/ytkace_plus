@@ -2,6 +2,7 @@
 
 @class UIView;
 @class UIViewController;
+@class UIWindow;
 @class CALayer;
 @class UIImage;
 @class UIColor;
