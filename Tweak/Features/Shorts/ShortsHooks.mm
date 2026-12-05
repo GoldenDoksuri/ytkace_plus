@@ -534,6 +534,8 @@ static void YTKACERefreshShortsRail(UIView *root) {
     NSMapTable<UIView *, NSArray *> *_masks;
     CADisplayLink *_displayLink;
     NSArray *_previousLayout;
+    NSString *_cardVideoID;
+    BOOL _revealed;
     CFTimeInterval _startedAt;
     CFTimeInterval _stableSince;
 }
@@ -602,6 +604,7 @@ static void YTKACERefreshShortsRail(UIView *root) {
             _stableSince = now;
         }
         if ((layout.count != 0 && now - _stableSince >= 0.08) || now - _startedAt >= 0.28) {
+            _revealed = YES;
             [self finish];
         }
     }
@@ -613,6 +616,23 @@ static void YTKACERefreshShortsRail(UIView *root) {
         [_seen removeObject:action];
         return;
     }
+    // Child buttons can be replaced after the rail is visible. Only a new
+    // card model may start another reveal, not another view in the same card.
+    UIView *card = self.root;
+    id model = YTKACEShortsYogaValue(card, NSSelectorFromString(@"contentModel"));
+    NSString *videoID = YTKACEShortsYogaValue(model, NSSelectorFromString(@"videoId"));
+    if ([videoID isKindOfClass:NSString.class] && videoID.length == 11) {
+        if (_cardVideoID != nil && ![_cardVideoID isEqualToString:videoID]) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            [self finish];
+            [CATransaction commit];
+            [_seen removeAllObjects];
+            _revealed = NO;
+        }
+        _cardVideoID = [videoID copy];
+    }
+    if (_revealed) return;
     BOOL newAction = ![_seen containsObject:action];
     if (newAction) [_seen addObject:action];
     if (_displayLink == nil && (!newAction || !mayStart)) return;
