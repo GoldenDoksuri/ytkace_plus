@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 @class UIView;
+@class UIViewController;
 @class CALayer;
 @class UIImage;
 @class UIColor;
