@@ -3704,27 +3704,44 @@ static void YTKACEComboViewContentInset(UIView *receiver, SEL selector) {
 
 static NSString *const YTKACETabPortraitKey = @"YTKACE.Preference.Feed.HomePortraitOnly";
 static __weak UIViewController *YTKACEPortraitPivotController;
+static __weak UIWindow *YTKACEPortraitTabWindow;
+static NSString *YTKACEPortraitLastTab;
 static IMP OriginalTabPortraitAppOrientations;
 static IMP OriginalTabPortraitRootOrientations;
 static IMP OriginalTabPortraitWatchDidDisappear;
 static IMP OriginalTabPortraitWatchLayoutTransition;
 static NSInteger YTKACETabPortraitWatchLayout;
 
+static NSString *YTKACETabPortraitSelectedIdentifier(void) {
+    SEL selector = NSSelectorFromString(@"selectedPivotIdentifier");
+    UIViewController *controller = YTKACEPortraitPivotController;
+    if ([controller respondsToSelector:selector]) {
+        id identifier = ((id (*)(id, SEL))objc_msgSend)(controller, selector);
+        if ([identifier isKindOfClass:NSString.class] && [identifier length] != 0) return identifier;
+    }
+    return YTKACEPortraitLastTab;
+}
+
 static BOOL YTKACETabPortraitApplies(UIWindow *window) {
     if (window == nil || !YTKACEFeatureEnabled(YTKACETabPortraitKey)) return NO;
     if (YTKACETabPortraitWatchLayout == 2 || YTKACETabPortraitWatchLayout == 3) return NO;
-    UIViewController *root = window.rootViewController;
-    return YTKACEPortraitPivotController.viewIfLoaded.window == window &&
-           root != nil && root.presentedViewController == nil;
+    UIViewController *presented = window.rootViewController.presentedViewController;
+    while (presented != nil) {
+        UIViewController *content = [presented isKindOfClass:UINavigationController.class]
+            ? ((UINavigationController *)presented).visibleViewController : presented;
+        if ([content isKindOfClass:NSClassFromString(@"YTKACEDownloadPlayerController")]) return NO;
+        presented = presented.presentedViewController;
+    }
+    return YTKACEPortraitTabWindow == window && YTKACETabPortraitSelectedIdentifier().length != 0;
 }
 
 static UIInterfaceOrientationMask YTKACETabPortraitMask(UIInterfaceOrientationMask original, UIWindow *window, NSString *source) {
     if (!YTKACEFeatureEnabled(YTKACETabPortraitKey)) return original;
     BOOL applies = YTKACETabPortraitApplies(window);
     UIInterfaceOrientationMask result = applies ? UIInterfaceOrientationMaskPortrait : original;
-    YTKACEDebugLog(@"tab-portrait", @"%@ mask %lu -> %lu tabs=%d watch=%ld", source,
+    YTKACEDebugLog(@"tab-portrait", @"%@ mask %lu -> %lu tab=%@ watch=%ld", source,
                   (unsigned long)original, (unsigned long)result,
-                  YTKACEPortraitPivotController.viewIfLoaded.window == window && window != nil,
+                  YTKACETabPortraitSelectedIdentifier() ?: @"none",
                   (long)YTKACETabPortraitWatchLayout);
     return result;
 }
@@ -3748,7 +3765,7 @@ static UIInterfaceOrientationMask YTKACETabPortraitRootOrientations(UIViewContro
 static void YTKACETabPortraitRefresh(void) {
     if (@available(iOS 16.0, *)) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            UIWindow *window = YTKACEPortraitPivotController.viewIfLoaded.window;
+            UIWindow *window = YTKACEPortraitTabWindow;
             UIWindowScene *scene = window.windowScene;
             if (scene == nil || !YTKACETabPortraitApplies(window)) return;
             [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
@@ -3775,7 +3792,18 @@ void YTKACETabPortraitPivotDidAppear(UIViewController *controller) {
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
     YTKACEPortraitPivotController = controller;
     UIWindow *window = controller.viewIfLoaded.window;
+    if (window != nil) YTKACEPortraitTabWindow = window;
     YTKACEDebugLog(@"tab-portrait", @"tab controller appeared window=%d", window != nil);
+    YTKACETabPortraitInstallRootHook(window);
+    YTKACETabPortraitRefresh();
+}
+
+void YTKACETabPortraitDidSelect(NSString *identifier, UIWindow *window) {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
+        window == nil || identifier.length == 0) return;
+    YTKACEPortraitLastTab = [identifier copy];
+    YTKACEPortraitTabWindow = window;
+    YTKACEDebugLog(@"tab-portrait", @"tab selection changed %@", identifier);
     YTKACETabPortraitInstallRootHook(window);
     YTKACETabPortraitRefresh();
 }

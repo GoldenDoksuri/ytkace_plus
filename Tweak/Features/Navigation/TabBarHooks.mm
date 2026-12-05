@@ -4147,6 +4147,10 @@ static void YTKACEPivotItemSetSelected(UIView *receiver,
     YTKACEDuoTabsSelectionChanged(receiver);
     if (YTKACEStencilRendering) return;
     if (selected) {
+        if (!wasSelected) {
+            NSString *identifier = YTKACEPivotItemIdentifier(receiver);
+            if (identifier.length != 0) YTKACETabPortraitDidSelect(identifier, receiver.window);
+        }
         UIView *bar = receiver.superview;
         while (bar != nil && ![NSStringFromClass(bar.class) isEqualToString:@"YTPivotBarView"]) {
             bar = bar.superview;
