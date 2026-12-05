@@ -4107,6 +4107,7 @@ static void YTKACEPivotControllerAppear(id receiver, SEL selector, BOOL animated
                                                                 animated);
     }
     YTKACEPivotBarControllerRef = receiver;
+    YTKACETabPortraitPivotDidAppear(receiver);
     YTKACEScheduleStartupTab(receiver);
 }
 

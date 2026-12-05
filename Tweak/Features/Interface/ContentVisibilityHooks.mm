@@ -3703,11 +3703,12 @@ static void YTKACEComboViewContentInset(UIView *receiver, SEL selector) {
 }
 
 static NSString *const YTKACETabPortraitKey = @"YTKACE.Preference.Feed.HomePortraitOnly";
-static __weak UIView *YTKACEPortraitPivotBar;
+static __weak UIViewController *YTKACEPortraitPivotController;
+static __weak UIViewController *YTKACEPortraitHomeController;
 static IMP OriginalTabPortraitAppOrientations;
 static IMP OriginalTabPortraitRootOrientations;
 static IMP OriginalTabPortraitFeedDidAppear;
-static IMP OriginalTabPortraitPivotDidMove;
+static IMP OriginalTabPortraitFeedWillDisappear;
 static IMP OriginalTabPortraitWatchDidDisappear;
 static IMP OriginalTabPortraitWatchLayoutTransition;
 static NSInteger YTKACETabPortraitWatchLayout;
@@ -3715,9 +3716,15 @@ static NSInteger YTKACETabPortraitWatchLayout;
 static BOOL YTKACETabPortraitApplies(UIWindow *window) {
     if (window == nil || !YTKACEFeatureEnabled(YTKACETabPortraitKey)) return NO;
     if (YTKACETabPortraitWatchLayout == 2 || YTKACETabPortraitWatchLayout == 3) return NO;
+    UIView *home = YTKACEPortraitHomeController.viewIfLoaded;
+    if (home.window == window && !home.hidden) {
+        CGPoint center = CGPointMake(CGRectGetMidX(home.bounds), CGRectGetMidY(home.bounds));
+        UIView *hit = [window hitTest:[home convertPoint:center toView:window] withEvent:nil];
+        if (hit == home || [hit isDescendantOfView:home]) return YES;
+    }
     UIViewController *root = window.rootViewController;
-    return YTKACEPortraitPivotBar.window == window && root != nil &&
-           root.presentedViewController == nil;
+    return YTKACEPortraitPivotController.viewIfLoaded.window == window &&
+           root != nil && root.presentedViewController == nil;
 }
 
 static UIInterfaceOrientationMask YTKACETabPortraitMask(UIInterfaceOrientationMask original, UIWindow *window, NSString *source) {
@@ -3726,7 +3733,7 @@ static UIInterfaceOrientationMask YTKACETabPortraitMask(UIInterfaceOrientationMa
     UIInterfaceOrientationMask result = applies ? UIInterfaceOrientationMaskPortrait : original;
     YTKACEDebugLog(@"tab-portrait", @"%@ mask %lu -> %lu tabs=%d watch=%ld", source,
                   (unsigned long)original, (unsigned long)result,
-                  YTKACEPortraitPivotBar.window == window && window != nil,
+                  YTKACEPortraitPivotController.viewIfLoaded.window == window && window != nil,
                   (long)YTKACETabPortraitWatchLayout);
     return result;
 }
@@ -3750,7 +3757,8 @@ static UIInterfaceOrientationMask YTKACETabPortraitRootOrientations(UIViewContro
 static void YTKACETabPortraitRefresh(void) {
     if (@available(iOS 16.0, *)) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            UIWindow *window = YTKACEPortraitPivotBar.window;
+            UIWindow *window = YTKACEPortraitPivotController.viewIfLoaded.window ?:
+                               YTKACEPortraitHomeController.viewIfLoaded.window;
             UIWindowScene *scene = window.windowScene;
             if (scene == nil || !YTKACETabPortraitApplies(window)) return;
             [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
@@ -3776,18 +3784,26 @@ static void YTKACETabPortraitInstallRootHook(UIWindow *window) {
 static void YTKACETabPortraitFeedDidAppear(UIViewController *receiver, SEL selector, BOOL animated) {
     ((void (*)(id, SEL, BOOL))OriginalTabPortraitFeedDidAppear)(receiver, selector, animated);
     YTKACETabPortraitInstallRootHook(receiver.viewIfLoaded.window);
+    if (YTKACEShortsSurface(receiver) == YTKACEFeedSurfaceHome) {
+        YTKACEPortraitHomeController = receiver;
+    }
     YTKACETabPortraitRefresh();
 }
 
-static void YTKACETabPortraitPivotDidMove(UIView *bar, SEL selector) {
-    ((void (*)(id, SEL))OriginalTabPortraitPivotDidMove)(bar, selector);
-    if (bar.window != nil) {
-        YTKACEPortraitPivotBar = bar;
-        YTKACETabPortraitInstallRootHook(bar.window);
-        YTKACETabPortraitRefresh();
-    } else if (YTKACEPortraitPivotBar == bar) {
-        YTKACEPortraitPivotBar = nil;
+static void YTKACETabPortraitFeedWillDisappear(UIViewController *receiver, SEL selector, BOOL animated) {
+    if (YTKACEPortraitHomeController == receiver) {
+        YTKACEPortraitHomeController = nil;
     }
+    ((void (*)(id, SEL, BOOL))OriginalTabPortraitFeedWillDisappear)(receiver, selector, animated);
+}
+
+void YTKACETabPortraitPivotDidAppear(UIViewController *controller) {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
+    YTKACEPortraitPivotController = controller;
+    UIWindow *window = controller.viewIfLoaded.window;
+    YTKACEDebugLog(@"tab-portrait", @"tab controller appeared window=%d", window != nil);
+    YTKACETabPortraitInstallRootHook(window);
+    YTKACETabPortraitRefresh();
 }
 
 static void YTKACETabPortraitWatchDidDisappear(UIViewController *receiver, SEL selector, BOOL animated) {
@@ -3813,8 +3829,8 @@ void YTKACEInstallContentVisibilityHooks(void) {
                                   (IMP)YTKACETabPortraitAppOrientations, &OriginalTabPortraitAppOrientations);
         YTKACEInstallInstanceHook(@"YTAppCollectionViewController", @"viewDidAppear:",
                                   (IMP)YTKACETabPortraitFeedDidAppear, &OriginalTabPortraitFeedDidAppear);
-        YTKACEInstallInstanceHook(@"YTPivotBarView", @"didMoveToWindow",
-                                  (IMP)YTKACETabPortraitPivotDidMove, &OriginalTabPortraitPivotDidMove);
+        YTKACEInstallInstanceHook(@"YTAppCollectionViewController", @"viewWillDisappear:",
+                                  (IMP)YTKACETabPortraitFeedWillDisappear, &OriginalTabPortraitFeedWillDisappear);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewDidDisappear:",
                                   (IMP)YTKACETabPortraitWatchDidDisappear, &OriginalTabPortraitWatchDidDisappear);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"watchViewWillTransitionToLayout:fromLayout:",
