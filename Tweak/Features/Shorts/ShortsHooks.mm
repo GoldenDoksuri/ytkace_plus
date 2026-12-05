@@ -613,15 +613,6 @@ static id YTKACEShortsPlayerResponseFromObject(id object) {
 - (void)shortsPagerDragged:(UIPanGestureRecognizer *)gesture;
 @end
 
-@interface YTKACEShortsRegularPlayback : NSObject
-@property(nonatomic, copy) NSString *videoID;
-@property(nonatomic) double time;
-@property(nonatomic) BOOL advancing;
-@end
-
-@implementation YTKACEShortsRegularPlayback
-@end
-
 static UIScrollView *YTKACEShortsRegularPager(UIView *host) {
     for (UIView *view = host.superview; view != nil; view = view.superview) {
         if ([view isKindOfClass:UIScrollView.class] &&
@@ -636,7 +627,9 @@ static BOOL YTKACEShortsRegularHostSettled(UIView *host) {
     UIWindow *window = host.window;
     if (window == nil || host.hidden || host.alpha < 0.05) return NO;
     UIScrollView *pager = YTKACEShortsRegularPager(host);
-    if (pager.dragging || pager.decelerating) return NO;
+    UIGestureRecognizerState panState = pager.panGestureRecognizer.state;
+    if (pager.dragging || pager.decelerating || panState == UIGestureRecognizerStateBegan ||
+        panState == UIGestureRecognizerStateChanged) return NO;
     CGRect frame = [host convertRect:host.bounds toView:window];
     CGRect visible = window.bounds;
     if (pager != nil) {
@@ -694,8 +687,8 @@ static NSString *YTKACEShortsRegularVideoID(UIView *view) {
 - (void)openRegularTapped:(UIButton *)sender {
     UIView *host = sender.superview;
     NSString *videoID = YTKACEShortsRegularVideoID(host);
-    YTKACEShortsRegularPlayback *playback = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
-    if (playback.advancing && [videoID isEqualToString:playback.videoID] &&
+    NSString *playingVideoID = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
+    if ([videoID isEqualToString:playingVideoID] &&
         YTKACEShortsRegularHostSettled(host)) YTKACEOpenRegularVideo(videoID, sender);
 }
 - (void)shortsPagerDragged:(UIPanGestureRecognizer *)gesture {
@@ -721,10 +714,10 @@ static void YTKACEConfigureShortsRegularButton(UIView *host) {
             objc_setAssociatedObject(pager, YTKACEShortsRegularPlaybackAssociation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
-    YTKACEShortsRegularPlayback *playback = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
-    BOOL show = playback.advancing && !YTKACEShortsNewFullscreenActive() &&
+    NSString *playingVideoID = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
+    BOOL show = playingVideoID != nil && !YTKACEShortsNewFullscreenActive() &&
         YTKACEShortsRegularHostSettled(host) &&
-        [YTKACEShortsRegularVideoID(host) isEqualToString:playback.videoID];
+        [YTKACEShortsRegularVideoID(host) isEqualToString:playingVideoID];
     if (show && button == nil) {
         button = [UIButton buttonWithType:UIButtonTypeSystem];
         button.accessibilityIdentifier = @"YTKACE Shorts Regular Player";
@@ -1297,22 +1290,14 @@ static void YTKACEShortsTimeChanged(NSNotification *notification) {
     }
     double time = [notification.userInfo[@"time"] doubleValue];
     NSString *playingVideoID = notification.userInfo[@"videoID"];
-    if (playingVideoID.length == 11 && isfinite(time)) {
+    if (playingVideoID.length == 11 && isfinite(time) && time >= 0.0) {
         for (UIView *host in YTKACEShortsRegularHosts.allObjects) {
-            if (!YTKACEShortsRegularHostSettled(host) ||
-                ![YTKACEShortsRegularVideoID(host) isEqualToString:playingVideoID]) {
-                objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            } else {
-                YTKACEShortsRegularPlayback *playback = objc_getAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation);
-                if (![playback.videoID isEqualToString:playingVideoID]) {
-                    playback = [YTKACEShortsRegularPlayback new];
-                    playback.videoID = playingVideoID;
-                    objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation, playback, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                } else if (time > playback.time + 0.001) {
-                    playback.advancing = YES;
-                }
-                playback.time = time;
-            }
+            // One matching playback update is enough. Layout still controls
+            // visibility so an incoming card cannot show the button mid-swipe.
+            NSString *confirmedID = [YTKACEShortsRegularVideoID(host) isEqualToString:playingVideoID]
+                ? playingVideoID : nil;
+            objc_setAssociatedObject(host, YTKACEShortsRegularPlaybackAssociation,
+                                     confirmedID, OBJC_ASSOCIATION_COPY_NONATOMIC);
             YTKACEConfigureShortsRegularButton(host);
         }
     }
