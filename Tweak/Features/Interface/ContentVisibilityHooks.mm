@@ -388,10 +388,14 @@ static void YTKACETagLoadingNode(NSString *name) {
     }
 }
 
+extern "C" NSString *YTKACEElementIconNameForNode(id node) {
+    return objc_getAssociatedObject(node, YTKACEIconNameAssociation);
+}
+
 extern "C" NSString *YTKACEElementIconName(UIView *view) {
     if (![view respondsToSelector:NSSelectorFromString(@"asyncdisplaykit_node")]) return nil;
     id node = ((id (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"asyncdisplaykit_node"));
-    return node == nil ? nil : objc_getAssociatedObject(node, YTKACEIconNameAssociation);
+    return YTKACEElementIconNameForNode(node);
 }
 
 static id YTKACELocalImage(id node, SEL selector, const void *image,

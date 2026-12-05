@@ -36,6 +36,7 @@ static const void *YTKACEShortsRailTransformAssociation =
     &YTKACEShortsRailTransformAssociation;
 static const void *YTKACEShortsRailLayoutAssociation = &YTKACEShortsRailLayoutAssociation;
 static const void *YTKACEShortsActionHiddenAssociation = &YTKACEShortsActionHiddenAssociation;
+static const void *YTKACEShortsOriginalYogaPositionAssociation = &YTKACEShortsOriginalYogaPositionAssociation;
 static const void *YTKACEShortsInitialRefreshAssociation =
     &YTKACEShortsInitialRefreshAssociation;
 static NSInteger const YTKACEShortsDownloadTag = 0x59544B44;
@@ -52,6 +53,7 @@ static void YTKACEInteractiveStickerLayout(UIView *receiver, SEL selector);
 static NSArray<NSArray<NSString *> *> *YTKACEShortsRules(void);
 static void YTKACERefreshShortsRail(UIView *root);
 extern "C" NSString *YTKACEElementIconName(UIView *view);
+extern "C" NSString *YTKACEElementIconNameForNode(id node);
 static NSString *const YTKACEShortsSaveHiddenKey = @"YTKACE.Preference.Shorts.SaveHidden";
 
 static void YTKACESetShortsHidden(UIView *view, BOOL hidden) {
@@ -107,6 +109,87 @@ static BOOL YTKACEIsIdentifiedRailButton(NSString *identifier) {
         [identifier hasSuffix:@"_button"];
 }
 
+static id YTKACEShortsYogaValue(id object, SEL selector) {
+    return [object respondsToSelector:selector]
+        ? ((id (*)(id, SEL))objc_msgSend)(object, selector) : nil;
+}
+
+static BOOL YTKACEShortsBookmarkNode(id node, NSUInteger depth) {
+    NSString *icon = YTKACEElementIconNameForNode(node).lastPathComponent.lowercaseString;
+    if ([icon hasPrefix:@"bookmark"]) return YES;
+    if (depth == 0) return NO;
+    NSArray *children = YTKACEShortsYogaValue(node, @selector(subnodes));
+    if (children.count == 0) children = YTKACEShortsYogaValue(node, NSSelectorFromString(@"yogaChildren"));
+    for (id child in children) {
+        if (YTKACEShortsBookmarkNode(child, depth - 1)) return YES;
+    }
+    return NO;
+}
+
+static NSString *YTKACEShortsHiddenKeyForIdentifier(NSString *identifier) {
+    if (!YTKACEIsIdentifiedRailButton(identifier)) return nil;
+    for (NSArray<NSString *> *rule in YTKACEShortsRules()) {
+        if (!YTKACEFeatureEnabled(rule.firstObject)) continue;
+        for (NSUInteger i = 1; i < rule.count; i++) {
+            if ([identifier isEqualToString:rule[i]]) return rule.firstObject;
+        }
+    }
+    return nil;
+}
+
+static BOOL YTKACEShortsSetYogaActionPosition(id node, BOOL outOfFlow) {
+    if (node == nil) return NO;
+    NSNumber *previous = objc_getAssociatedObject(node, YTKACEShortsOriginalYogaPositionAssociation);
+    if (!outOfFlow && previous == nil) return NO;
+    id style = YTKACEShortsYogaValue(node, @selector(style));
+    SEL getter = NSSelectorFromString(@"positionType");
+    SEL setter = NSSelectorFromString(@"setPositionType:");
+    if (![style respondsToSelector:getter] || ![style respondsToSelector:setter]) return NO;
+
+    // YGPositionTypeAbsolute takes the node out of flow without removing it
+    // from the rail's children or changing YouTube's insertion indexes.
+    const int absolutePosition = 2;
+    int current = ((int (*)(id, SEL))objc_msgSend)(style, getter);
+    if (outOfFlow && previous == nil) {
+        objc_setAssociatedObject(node, YTKACEShortsOriginalYogaPositionAssociation, @(current),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (!outOfFlow) {
+        objc_setAssociatedObject(node, YTKACEShortsOriginalYogaPositionAssociation, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    int position = outOfFlow ? absolutePosition : previous.intValue;
+    if (current == position) return NO;
+    ((void (*)(id, SEL, int))objc_msgSend)(style, setter, position);
+    return YES;
+}
+
+extern "C" void YTKACEShortsPrepareYogaActions(id rail, NSArray *children, id incoming) {
+    if (!YTKACEAnyShortsActionHidden()) return;
+    BOOL saveOn = YTKACEFeatureEnabled(YTKACEShortsSaveHiddenKey);
+    if (incoming != nil) {
+        NSString *identifier = [YTKACEShortsYogaValue(incoming, @selector(accessibilityIdentifier)) lowercaseString];
+        if (YTKACEIsIdentifiedRailButton(identifier)) {
+            YTKACEShortsSetYogaActionPosition(incoming, YTKACEShortsHiddenKeyForIdentifier(identifier) != nil);
+        }
+        if (!saveOn) return;
+        NSArray *existing = YTKACEShortsYogaValue(rail, NSSelectorFromString(@"yogaChildren")) ?: @[];
+        children = [existing arrayByAddingObject:incoming];
+    }
+    BOOL hasRailButton = NO;
+    for (id child in children) {
+        NSString *identifier = [YTKACEShortsYogaValue(child, @selector(accessibilityIdentifier)) lowercaseString];
+        if (!YTKACEIsIdentifiedRailButton(identifier)) continue;
+        hasRailButton = YES;
+        YTKACEShortsSetYogaActionPosition(child, YTKACEShortsHiddenKeyForIdentifier(identifier) != nil);
+    }
+    if (!saveOn || !hasRailButton) return;
+    for (id child in children) {
+        if ([YTKACEShortsYogaValue(child, @selector(accessibilityIdentifier)) length] != 0 ||
+            !YTKACEShortsBookmarkNode(child, 3)) continue;
+        YTKACEShortsSetYogaActionPosition(child, YES);
+    }
+}
+
 static void YTKACECollectRailMetrics(UIView *view,
                                      UIView *root,
                                      YTKACERailMetrics *metrics) {
@@ -139,8 +222,11 @@ static BOOL YTKACEShortsIsSaveButton(UIView *view,
                                      UIView *root,
                                      const YTKACERailMetrics *metrics) {
     if (view.accessibilityIdentifier.length != 0) return NO;
-    if (view.accessibilityLabel.length == 0) return NO;
     if (view.tag == YTKACEShortsDownloadTag) return NO;
+    id node = YTKACEShortsYogaValue(view, NSSelectorFromString(@"keepalive_node"));
+    if (node != nil && objc_getAssociatedObject(node, YTKACEShortsOriginalYogaPositionAssociation) != nil &&
+        YTKACEShortsBookmarkNode(node, 3)) return YES;
+    if (view.accessibilityLabel.length == 0) return NO;
     // An icon and a known sibling identify Save even before its frame is assigned.
     for (UIView *sibling in view.superview.subviews) {
         if (YTKACEIsIdentifiedRailButton(sibling.accessibilityIdentifier.lowercaseString) &&
@@ -161,14 +247,14 @@ static NSString *YTKACEShortsHiddenActionKey(UIView *view,
         return nil;
     }
     NSString *identifier = view.accessibilityIdentifier.lowercaseString ?: @"";
-    BOOL actionable = [view isKindOfClass:UIControl.class] ||
-        view.accessibilityIdentifier.length != 0 ||
-        view.accessibilityLabel.length != 0;
-    if (!actionable) return nil;
     if (YTKACEFeatureEnabled(YTKACEShortsSaveHiddenKey) &&
         YTKACEShortsIsSaveButton(view, root, metrics)) {
         return YTKACEShortsSaveHiddenKey;
     }
+    BOOL actionable = [view isKindOfClass:UIControl.class] ||
+        view.accessibilityIdentifier.length != 0 ||
+        view.accessibilityLabel.length != 0;
+    if (!actionable) return nil;
     for (NSArray<NSString *> *rule in YTKACEShortsRules()) {
         if (!YTKACEFeatureEnabled(rule.firstObject)) continue;
         for (NSUInteger index = 1; index < rule.count; index++) {
@@ -186,6 +272,15 @@ static void YTKACESetShortsActionHidden(UIView *view, NSString *key) {
     objc_setAssociatedObject(view, YTKACEShortsActionHiddenAssociation, key,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     YTKACESetShortsHidden(view, key != nil);
+    id node = YTKACEShortsYogaValue(view, NSSelectorFromString(@"keepalive_node"));
+    id rail = YTKACEShortsYogaValue(node, NSSelectorFromString(@"yogaParent"));
+    NSArray *siblings = YTKACEShortsYogaValue(rail, NSSelectorFromString(@"yogaChildren"));
+    BOOL identified = view.accessibilityIdentifier.length != 0 || YTKACEShortsBookmarkNode(node, 3);
+    if (rail != nil && [siblings indexOfObjectIdenticalTo:node] != NSNotFound &&
+        YTKACEShortsSetYogaActionPosition(node, key != nil && identified)) {
+        SEL invalidate = @selector(setNeedsLayout);
+        if ([rail respondsToSelector:invalidate]) ((void (*)(id, SEL))objc_msgSend)(rail, invalidate);
+    }
 }
 
 extern "C" BOOL YTKACEShortsKeepActionHidden(UIView *view) {
@@ -401,6 +496,8 @@ static void YTKACECompactShortsRail(UIView *root) {
             CGFloat actionY = [action.superview convertPoint:action.center toView:root].y;
             for (UIView *candidate in actions) {
                 if (!candidate.hidden || YTKACEShortsRailRoot(candidate) != card) continue;
+                id node = YTKACEShortsYogaValue(candidate, NSSelectorFromString(@"keepalive_node"));
+                if (node != nil && objc_getAssociatedObject(node, YTKACEShortsOriginalYogaPositionAssociation) != nil) continue;
                 CGFloat hiddenY = [candidate.superview convertPoint:candidate.center toView:root].y;
                 if (hiddenY > actionY) {
                     offset += 64.0;

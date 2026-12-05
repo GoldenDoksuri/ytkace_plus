@@ -741,6 +741,7 @@ static id YTKACEShortsDislikeInsert(id rail) {
 static IMP OriginalNodeAddYogaChild;
 static IMP OriginalNodeInsertYogaChild;
 static IMP OriginalNodeSetYogaChildren;
+extern "C" void YTKACEShortsPrepareYogaActions(id rail, NSArray *children, id incoming);
 
 // These hooks see every node YouTube adds, so they check a cached flag first.
 static volatile BOOL YTKACEShortsDislikeOn;
@@ -763,11 +764,13 @@ static void YTKACEShortsAfterChange(id rail) {
 }
 
 static void YTKACENodeAddYogaChild(id receiver, SEL selector, id child) {
+    if (child != nil) YTKACEShortsPrepareYogaActions(receiver, nil, child);
     if (OriginalNodeAddYogaChild != NULL) ((void (*)(id, SEL, id))OriginalNodeAddYogaChild)(receiver, selector, child);
     if (YTKACEShortsDislikeOn && YTKACEIsReelLike(child)) YTKACEShortsAfterChange(receiver);
 }
 
 static void YTKACENodeInsertYogaChild(id receiver, SEL selector, id child, NSUInteger index) {
+    if (child != nil) YTKACEShortsPrepareYogaActions(receiver, nil, child);
     id ours = YTKACEShortsDislikeOn ? objc_getAssociatedObject(receiver, YTKACEShortsDislikeNodeAssociation) : nil;
     if (ours != nil && child != ours) {
         NSUInteger position = YTKACEShortsOurIndex(receiver);
@@ -779,6 +782,7 @@ static void YTKACENodeInsertYogaChild(id receiver, SEL selector, id child, NSUIn
 }
 
 static void YTKACENodeSetYogaChildren(id receiver, SEL selector, NSArray *children) {
+    YTKACEShortsPrepareYogaActions(receiver, children, nil);
     if (OriginalNodeSetYogaChildren != NULL) ((void (*)(id, SEL, id))OriginalNodeSetYogaChildren)(receiver, selector, children);
     if (!YTKACEShortsDislikeOn) return;
     for (id child in children) {
