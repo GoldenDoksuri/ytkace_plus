@@ -3630,6 +3630,7 @@ static void YTKACEWatchNextAddSections(id receiver, SEL selector, id sections) {
 
 static IMP OriginalWatchNextPortraitDidLayout;
 static IMP OriginalWatchNextPortraitTransition;
+static IMP OriginalWatchNextPortraitContainerWidth;
 static NSTimeInterval YTKACEThumbnailTraceStarted;
 static NSUInteger YTKACEThumbnailTraceGeneration;
 static BOOL YTKACEThumbnailTraceScheduled;
@@ -3657,6 +3658,30 @@ static UIView *YTKACEWatchNextFindThumbnail(UIView *view, NSUInteger depth) {
 
 static BOOL YTKACEWatchNextIsPortraitWindow(UIWindow *window) {
     return window != nil && CGRectGetWidth(window.bounds) < CGRectGetHeight(window.bounds);
+}
+
+static BOOL YTKACEThumbnailTraceActive(void) {
+    return YTKACEThumbnailTraceStarted > 0 &&
+           NSProcessInfo.processInfo.systemUptime - YTKACEThumbnailTraceStarted <= 1.5;
+}
+
+static void YTKACEWatchNextPortraitContainerWidth(UIViewController *receiver, SEL selector, id config, double width) {
+    if (YTKACEThumbnailTraceActive() &&
+        [receiver isKindOfClass:NSClassFromString(@"YTWatchNextResultsViewController")]) {
+        UIView *view = receiver.viewIfLoaded;
+        UIWindow *window = view.window;
+        if (YTKACEWatchNextIsPortraitWindow(window)) {
+            UICollectionView *list = YTKACEWatchNextFindList(view);
+            CGFloat windowWidth = CGRectGetWidth(window.bounds);
+            CGFloat listWidth = list != nil ? CGRectGetWidth(list.bounds) : 0;
+            CGFloat portraitWidth = listWidth > 0 && listWidth <= windowWidth + 1 ? listWidth : windowWidth;
+            double originalWidth = width;
+            if (width > portraitWidth + 1) width = portraitWidth;
+            YTKACEDebugLog(@"thumbnail-trace", @"card layout width input=%.0f applied=%.0f list=%.0f window=%.0f",
+                          originalWidth, width, listWidth, windowWidth);
+        }
+    }
+    ((void (*)(id, SEL, id, double))OriginalWatchNextPortraitContainerWidth)(receiver, selector, config, width);
 }
 
 static id YTKACEWatchNextThumbnailValueWithWidth(id value, CGFloat width) {
@@ -3781,8 +3806,7 @@ static void YTKACEThumbnailTraceSample(UIViewController *receiver, UICollectionV
 
 static void YTKACEWatchNextPortraitDidLayout(UIViewController *receiver, SEL selector) {
     ((void (*)(id, SEL))OriginalWatchNextPortraitDidLayout)(receiver, selector);
-    if (YTKACEThumbnailTraceStarted == 0 ||
-        NSProcessInfo.processInfo.systemUptime - YTKACEThumbnailTraceStarted > 1.5) return;
+    if (!YTKACEThumbnailTraceActive()) return;
     UIView *view = receiver.viewIfLoaded;
     if (!YTKACEWatchNextIsPortraitWindow(view.window)) return;
     UICollectionView *list = YTKACEWatchNextFindList(view);
@@ -3818,7 +3842,7 @@ static void YTKACEWatchNextPortraitTransition(id receiver, SEL selector, NSInteg
         YTKACEThumbnailTraceGeneration++;
         YTKACEThumbnailTraceScheduled = NO;
         YTKACEThumbnailTraceLastSample = YTKACEDebugLogsEnabled() ? [NSMutableDictionary dictionary] : nil;
-        YTKACEDebugLog(@"thumbnail-trace", @"fullscreen to watch page, width-only patch");
+        YTKACEDebugLog(@"thumbnail-trace", @"fullscreen to watch page, portrait layout width trial");
     } else if (next != 2) {
         YTKACEThumbnailTraceStarted = 0;
         YTKACEThumbnailTraceGeneration++;
@@ -3919,6 +3943,9 @@ void YTKACEInstallContentVisibilityHooks(void) {
                                   (IMP)YTKACEWatchNextPortraitTransition, &OriginalWatchNextPortraitTransition);
         YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"viewDidLayoutSubviews",
                                   (IMP)YTKACEWatchNextPortraitDidLayout, &OriginalWatchNextPortraitDidLayout);
+        YTKACEInstallInstanceHook(@"YTInnerTubeCollectionViewController",
+                                  @"updateClientDataObervablesWithContainerLayoutConfig:containerWidth:",
+                                  (IMP)YTKACEWatchNextPortraitContainerWidth, &OriginalWatchNextPortraitContainerWidth);
     }
     YTKACEInstallInstanceHook(
         @"YTAppCollectionViewController",
