@@ -5,11 +5,9 @@
 #import "AiSList.h"
 
 #import <UIKit/UIKit.h>
-#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
-#import <string.h>
 
 static BOOL YTKACEShortsSuggestionPillHidden(void) {
     id stored = [NSUserDefaults.standardUserDefaults objectForKey:@"YTKACE.Preference.Shorts.SuggestionPillHidden"];
@@ -3628,167 +3626,6 @@ static void YTKACEWatchNextAddSections(id receiver, SEL selector, id sections) {
     ((void (*)(id, SEL, id))OriginalWatchNextAddSections)(receiver, selector, YTKACEWatchNextFilter(receiver, sections));
 }
 
-static IMP OriginalWatchNextPortraitWillLayout;
-static IMP OriginalWatchNextPortraitDidLayout;
-static IMP OriginalWatchNextPortraitTransition;
-static NSInteger YTKACEWatchLayoutMode;
-static NSTimeInterval YTKACEWatchPortraitRefreshUntil;
-static NSTimeInterval YTKACEWatchPortraitThumbnailUntil;
-static int YTKACEWatchWidePortraitState = -1;
-static __weak UIWindow *YTKACEWatchWidePortraitWindow;
-
-static id YTKACEWatchNextElementsCollector(void) {
-    Class cls = NSClassFromString(@"ELMDeviceInfoCollector");
-    SEL shared = NSSelectorFromString(@"sharedDeviceInfoCollector");
-    return [cls respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(cls, shared) : nil;
-}
-
-static int YTKACEWatchNextElementsOrientation(id collector) {
-    SEL getter = NSSelectorFromString(@"orientationState");
-    return [collector respondsToSelector:getter] ? ((int (*)(id, SEL))objc_msgSend)(collector, getter) : -1;
-}
-
-static UICollectionView *YTKACEWatchNextFindList(UIView *view) {
-    if ([view isKindOfClass:UICollectionView.class]) return (UICollectionView *)view;
-    for (UIView *child in view.subviews) {
-        UICollectionView *collection = YTKACEWatchNextFindList(child);
-        if (collection != nil) return collection;
-    }
-    return nil;
-}
-
-static UIView *YTKACEWatchNextFindThumbnail(UIView *view, NSUInteger depth) {
-    if (depth == 0) return nil;
-    if ([view.accessibilityIdentifier.lowercaseString containsString:@"thumbnail"] &&
-        CGRectGetWidth(view.bounds) > 24 && CGRectGetHeight(view.bounds) > 24) return view;
-    for (UIView *child in view.subviews) {
-        UIView *thumbnail = YTKACEWatchNextFindThumbnail(child, depth - 1);
-        if (thumbnail != nil) return thumbnail;
-    }
-    return nil;
-}
-
-static BOOL YTKACEWatchNextIsPortraitWindow(UIWindow *window) {
-    return window != nil && CGRectGetWidth(window.bounds) < CGRectGetHeight(window.bounds);
-}
-
-static id YTKACEWatchNextThumbnailValueWithWidth(id value, CGFloat width) {
-    if (![value isKindOfClass:NSValue.class]) return value;
-    NSValue *boxed = value;
-    if (strcmp(boxed.objCType, @encode(CGRect)) == 0) {
-        CGRect rect = boxed.CGRectValue;
-        if (rect.size.width == width) return value;
-        rect.size.width = width;
-        return [NSValue valueWithCGRect:rect];
-    }
-    if (strcmp(boxed.objCType, @encode(CGSize)) == 0) {
-        CGSize size = boxed.CGSizeValue;
-        if (size.width == width) return value;
-        size.width = width;
-        return [NSValue valueWithCGSize:size];
-    }
-    return value;
-}
-
-static void YTKACEWatchNextFinishThumbnailWidthAnimation(CALayer *layer) {
-    for (NSString *key in layer.animationKeys) {
-        CAAnimation *animation = [layer animationForKey:key];
-        if (![animation isKindOfClass:CAPropertyAnimation.class]) continue;
-        NSString *path = ((CAPropertyAnimation *)animation).keyPath;
-        if ([path isEqualToString:@"bounds.size.width"]) {
-            [layer removeAnimationForKey:key];
-            continue;
-        }
-        if ((![path isEqualToString:@"bounds"] && ![path isEqualToString:@"bounds.size"]) ||
-            ![animation isKindOfClass:CABasicAnimation.class]) continue;
-
-        CABasicAnimation *resize = (CABasicAnimation *)animation;
-        CGFloat width = resize.additive ? 0 : CGRectGetWidth(layer.bounds);
-        id from = YTKACEWatchNextThumbnailValueWithWidth(resize.fromValue, width);
-        id to = YTKACEWatchNextThumbnailValueWithWidth(resize.toValue, width);
-        id by = YTKACEWatchNextThumbnailValueWithWidth(resize.byValue, 0);
-        if (from != resize.fromValue || to != resize.toValue || by != resize.byValue) {
-            // Keep the timing and the vertical components of a combined bounds animation.
-            CABasicAnimation *updated = [resize copy];
-            updated.fromValue = from;
-            updated.toValue = to;
-            updated.byValue = by;
-            [layer addAnimation:updated forKey:key];
-        }
-    }
-    if (layer.mask != nil) YTKACEWatchNextFinishThumbnailWidthAnimation(layer.mask);
-    for (CALayer *child in layer.sublayers) {
-        YTKACEWatchNextFinishThumbnailWidthAnimation(child);
-    }
-}
-
-static void YTKACEWatchNextPortraitDidLayout(UIViewController *receiver, SEL selector) {
-    ((void (*)(id, SEL))OriginalWatchNextPortraitDidLayout)(receiver, selector);
-    BOOL learnPortraitState = YTKACEWatchWidePortraitState < 0;
-    BOOL finishThumbnailResize = NSProcessInfo.processInfo.systemUptime < YTKACEWatchPortraitThumbnailUntil;
-    if (YTKACEWatchLayoutMode != 2 || (!learnPortraitState && !finishThumbnailResize)) return;
-    UIView *view = receiver.viewIfLoaded;
-    UIWindow *window = view.window;
-    if (!YTKACEWatchNextIsPortraitWindow(window)) return;
-    UICollectionView *list = YTKACEWatchNextFindList(view);
-    for (UICollectionViewCell *cell in list.visibleCells) {
-        CGFloat width = CGRectGetWidth(cell.bounds);
-        if (width < CGRectGetWidth(list.bounds) * 0.9) continue;
-        UIView *thumbnail = YTKACEWatchNextFindThumbnail(cell.contentView, 8);
-        if (thumbnail == nil || CGRectGetWidth([thumbnail convertRect:thumbnail.bounds toView:cell]) < width * 0.9) continue;
-        if (finishThumbnailResize) YTKACEWatchNextFinishThumbnailWidthAnimation(thumbnail.layer);
-        if (learnPortraitState) {
-            int state = YTKACEWatchNextElementsOrientation(YTKACEWatchNextElementsCollector());
-            if (state >= 0) {
-                YTKACEWatchWidePortraitState = state;
-                YTKACEWatchWidePortraitWindow = window;
-            }
-            learnPortraitState = NO;
-        }
-        if (!finishThumbnailResize) break;
-    }
-}
-
-static void YTKACEWatchNextPortraitWillLayout(UIViewController *receiver, SEL selector) {
-    UIWindow *window = receiver.viewIfLoaded.window;
-    if (YTKACEWatchPortraitRefreshUntil > 0 &&
-        NSProcessInfo.processInfo.systemUptime <= YTKACEWatchPortraitRefreshUntil &&
-        YTKACEWatchNextIsPortraitWindow(window)) {
-        // Clear before notifying Elements observers, which can request layout again.
-        YTKACEWatchPortraitRefreshUntil = 0;
-        if (YTKACEWatchWidePortraitState >= 0 && YTKACEWatchWidePortraitWindow == window) {
-            id collector = YTKACEWatchNextElementsCollector();
-            SEL updateSize = NSSelectorFromString(@"updateWindowSize");
-            SEL updateOrientation = NSSelectorFromString(@"updateOrientationState:");
-            if ([collector respondsToSelector:updateSize] && [collector respondsToSelector:updateOrientation]) {
-                int previous = YTKACEWatchNextElementsOrientation(collector);
-                ((void (*)(id, SEL))objc_msgSend)(collector, updateSize);
-                if (previous != YTKACEWatchWidePortraitState) {
-                    ((void (*)(id, SEL, int))objc_msgSend)(collector, updateOrientation, YTKACEWatchWidePortraitState);
-                }
-            }
-        }
-    }
-    ((void (*)(id, SEL))OriginalWatchNextPortraitWillLayout)(receiver, selector);
-}
-
-static void YTKACEWatchNextPortraitTransition(id receiver, SEL selector, NSInteger next, NSInteger previous) {
-    YTKACEWatchLayoutMode = next;
-    // On YouTube 21.47.6, layout 3 is fullscreen and layout 2 is the watch page.
-    if (previous == 3 && next == 2) {
-        YTKACEWatchPortraitRefreshUntil = NSProcessInfo.processInfo.systemUptime + 1.5;
-        YTKACEWatchPortraitThumbnailUntil = YTKACEWatchPortraitRefreshUntil;
-    } else if (next != 2) {
-        YTKACEWatchPortraitRefreshUntil = 0;
-        YTKACEWatchPortraitThumbnailUntil = 0;
-        if (next != 3) {
-            YTKACEWatchWidePortraitState = -1;
-            YTKACEWatchWidePortraitWindow = nil;
-        }
-    }
-    ((void (*)(id, SEL, NSInteger, NSInteger))OriginalWatchNextPortraitTransition)(receiver, selector, next, previous);
-}
-
 // Normal Home Layout: YouTube's Home header recomputes the feed's top inset in
 // updateCollectionViewInsetsIfNeeded, and when the inset changes it scrolls the
 // feed back to the top. While that runs, drop a snap to the top of a feed that
@@ -3876,15 +3713,6 @@ void YTKACEInstallContentVisibilityHooks(void) {
                               (IMP)YTKACEWatchNextFilteredSections, &OriginalWatchNextFilteredSections);
     YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"addSectionsFromArray:",
                               (IMP)YTKACEWatchNextAddSections, &OriginalWatchNextAddSections);
-    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
-        [NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] isEqualToString:@"21.47.6"]) {
-        YTKACEInstallInstanceHook(@"YTWatchViewController", @"watchViewWillTransitionToLayout:fromLayout:",
-                                  (IMP)YTKACEWatchNextPortraitTransition, &OriginalWatchNextPortraitTransition);
-        YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"viewWillLayoutSubviews",
-                                  (IMP)YTKACEWatchNextPortraitWillLayout, &OriginalWatchNextPortraitWillLayout);
-        YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"viewDidLayoutSubviews",
-                                  (IMP)YTKACEWatchNextPortraitDidLayout, &OriginalWatchNextPortraitDidLayout);
-    }
     YTKACEInstallInstanceHook(
         @"YTAppCollectionViewController",
         @"setupSectionListWithModel:isLoadingMore:isRefreshingFromContinuation:"
