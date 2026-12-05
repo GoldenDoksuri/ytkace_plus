@@ -51,6 +51,8 @@ static void YTKACEPausedLayout(UIView *receiver, SEL selector);
 static void YTKACEInteractiveStickerLayout(UIView *receiver, SEL selector);
 static NSArray<NSArray<NSString *> *> *YTKACEShortsRules(void);
 static void YTKACERefreshShortsRail(UIView *root);
+extern "C" NSString *YTKACEElementIconName(UIView *view);
+static NSString *const YTKACEShortsSaveHiddenKey = @"YTKACE.Preference.Shorts.SaveHidden";
 
 static void YTKACESetShortsHidden(UIView *view, BOOL hidden) {
     NSNumber *owned = objc_getAssociatedObject(
@@ -87,7 +89,7 @@ static NSArray<NSArray<NSString *> *> *YTKACEShortsRules(void) {
             @[@"YTKACE.Preference.Shorts.ShareHidden", @"id.reel_share_button"],
             @[@"YTKACE.Preference.Shorts.CommentsHidden", @"id.reel_comment_button"],
             @[@"YTKACE.Preference.Shorts.LikeHidden", @"id.reel_like_button"],
-            @[@"YTKACE.Preference.Shorts.SaveHidden", @"id.reel_save_button", @"id.reel_bookmark_button"]
+            @[YTKACEShortsSaveHiddenKey, @"id.reel_save_button", @"id.reel_bookmark_button"]
         ];
     });
     return rules;
@@ -123,58 +125,78 @@ static void YTKACECollectRailMetrics(UIView *view,
     }
 }
 
+static BOOL YTKACEShortsHasBookmarkIcon(UIView *view, NSUInteger depth) {
+    NSString *icon = YTKACEElementIconName(view).lastPathComponent.lowercaseString;
+    if ([icon hasPrefix:@"bookmark"]) return YES;
+    if (depth == 0) return NO;
+    for (UIView *child in view.subviews) {
+        if (YTKACEShortsHasBookmarkIcon(child, depth - 1)) return YES;
+    }
+    return NO;
+}
+
 static BOOL YTKACEShortsIsSaveButton(UIView *view,
                                      UIView *root,
                                      const YTKACERailMetrics *metrics) {
-    if (metrics == NULL || !metrics->valid) return NO;
     if (view.accessibilityIdentifier.length != 0) return NO;
     if (view.accessibilityLabel.length == 0) return NO;
     if (view.tag == YTKACEShortsDownloadTag) return NO;
+    // An icon and a known sibling identify Save even before its frame is assigned.
+    for (UIView *sibling in view.superview.subviews) {
+        if (YTKACEIsIdentifiedRailButton(sibling.accessibilityIdentifier.lowercaseString) &&
+            YTKACEShortsHasBookmarkIcon(view, 3)) return YES;
+    }
+    if (metrics == NULL || !metrics->valid) return NO;
     CGRect frame = [view convertRect:view.bounds toView:root];
     return fabs(CGRectGetMinX(frame) - metrics->minX) < 6.0 &&
         fabs(CGRectGetWidth(frame) - metrics->width) < 8.0 &&
         fabs(CGRectGetHeight(frame) - metrics->height) < 14.0;
 }
 
-static BOOL YTKACEShortsActionHidden(UIView *view,
+static NSString *YTKACEShortsHiddenActionKey(UIView *view,
                                      UIView *root,
                                      const YTKACERailMetrics *metrics) {
     if (view.tag == YTKACEShortsDownloadTag ||
         [view.accessibilityIdentifier hasPrefix:@"YTKACE"]) {
-        return NO;
+        return nil;
     }
     NSString *identifier = view.accessibilityIdentifier.lowercaseString ?: @"";
     BOOL actionable = [view isKindOfClass:UIControl.class] ||
         view.accessibilityIdentifier.length != 0 ||
         view.accessibilityLabel.length != 0;
-    if (!actionable) return NO;
-    if (YTKACEFeatureEnabled(@"YTKACE.Preference.Shorts.SaveHidden") &&
+    if (!actionable) return nil;
+    if (YTKACEFeatureEnabled(YTKACEShortsSaveHiddenKey) &&
         YTKACEShortsIsSaveButton(view, root, metrics)) {
-        return YES;
+        return YTKACEShortsSaveHiddenKey;
     }
     for (NSArray<NSString *> *rule in YTKACEShortsRules()) {
         if (!YTKACEFeatureEnabled(rule.firstObject)) continue;
         for (NSUInteger index = 1; index < rule.count; index++) {
             NSString *needle = rule[index];
             if (identifier.length != 0 && [identifier containsString:needle]) {
-                return YES;
+                return rule.firstObject;
             }
         }
     }
-    return NO;
+    return nil;
 }
 
-static void YTKACESetShortsActionHidden(UIView *view, BOOL hidden) {
-    if (!hidden && objc_getAssociatedObject(view, YTKACEShortsActionHiddenAssociation) == nil) return;
-    objc_setAssociatedObject(view, YTKACEShortsActionHiddenAssociation, hidden ? @YES : nil,
+static void YTKACESetShortsActionHidden(UIView *view, NSString *key) {
+    if (key == nil && objc_getAssociatedObject(view, YTKACEShortsActionHiddenAssociation) == nil) return;
+    objc_setAssociatedObject(view, YTKACEShortsActionHiddenAssociation, key,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    YTKACESetShortsHidden(view, hidden);
+    YTKACESetShortsHidden(view, key != nil);
+}
+
+extern "C" BOOL YTKACEShortsKeepActionHidden(UIView *view) {
+    NSString *key = objc_getAssociatedObject(view, YTKACEShortsActionHiddenAssociation);
+    return key != nil && YTKACEFeatureEnabled(key);
 }
 
 static void YTKACEApplyShortsVisibilityWalk(UIView *view,
                                             UIView *root,
                                             const YTKACERailMetrics *metrics) {
-    YTKACESetShortsActionHidden(view, YTKACEShortsActionHidden(view, root, metrics));
+    YTKACESetShortsActionHidden(view, YTKACEShortsHiddenActionKey(view, root, metrics));
     for (UIView *subview in view.subviews) {
         YTKACEApplyShortsVisibilityWalk(subview, root, metrics);
     }
@@ -212,7 +234,7 @@ extern "C" void YTKACEShortsConsiderActionView(UIView *view) {
     NSString *identifier = view.accessibilityIdentifier.lowercaseString ?: @"";
     BOOL identified = YTKACEIsShortsActionIdentifier(identifier);
     BOOL possibleSave = identifier.length == 0 && view.accessibilityLabel.length != 0 &&
-        YTKACEFeatureEnabled(@"YTKACE.Preference.Shorts.SaveHidden");
+        YTKACEFeatureEnabled(YTKACEShortsSaveHiddenKey);
     if (!identified && !possibleSave) return;
     UIView *root = YTKACEShortsRailRoot(view);
     if (root != nil) {
@@ -221,8 +243,8 @@ extern "C" void YTKACEShortsConsiderActionView(UIView *view) {
             objc_setAssociatedObject(parent, YTKACEShortsRailLayoutAssociation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         YTKACERefreshShortsRail(root);
-    } else if (identified && YTKACEShortsActionHidden(view, view, NULL)) {
-        YTKACESetShortsActionHidden(view, YES);
+    } else if (identified) {
+        YTKACESetShortsActionHidden(view, YTKACEShortsHiddenActionKey(view, view, NULL));
     }
 }
 
@@ -905,7 +927,6 @@ static IMP OriginalReelElementLayout;
 // The Shorts top bar is its own element, so the Top Bar toggles for
 // Messages and Search are applied here too. The buttons have no ids and
 // localized labels, so they're matched by icon name.
-extern "C" NSString *YTKACEElementIconName(UIView *view);
 extern "C" void YTKACEEnsureElementIconNames(void);
 
 static UIView *YTKACEShortsTopBar(UIView *view, NSUInteger depth) {

@@ -360,6 +360,7 @@ static IMP OriginalResourceImageBoost;
 extern "C" void YTKACEShortsTopBarChildMoved(UIView *view);
 extern "C" void YTKACEShortsConsiderActionView(UIView *view);
 extern "C" void YTKACEShortsActionContainerDidLayout(UIView *view);
+extern "C" BOOL YTKACEShortsKeepActionHidden(UIView *view);
 
 static __thread void *YTKACELoadingImageNode;
 static const void *YTKACEIconNameAssociation = &YTKACEIconNameAssociation;
@@ -2936,6 +2937,22 @@ static void YTKACEDisplayViewDidMove(UIView *receiver, SEL selector) {
 }
 
 static IMP OriginalShortsActionContainerLayout;
+static IMP OriginalShortsActionSetHidden;
+static IMP OriginalShortsActionSetLabel;
+
+static void YTKACEShortsActionSetHidden(UIView *receiver, SEL selector, BOOL hidden) {
+    if (OriginalShortsActionSetHidden != NULL) {
+        ((void (*)(id, SEL, BOOL))OriginalShortsActionSetHidden)(
+            receiver, selector, hidden || YTKACEShortsKeepActionHidden(receiver));
+    }
+}
+
+static void YTKACEShortsActionSetLabel(UIView *receiver, SEL selector, NSString *label) {
+    if (OriginalShortsActionSetLabel != NULL) {
+        ((void (*)(id, SEL, id))OriginalShortsActionSetLabel)(receiver, selector, label);
+    }
+    YTKACEShortsConsiderActionView(receiver);
+}
 
 static void YTKACEShortsActionContainerLayout(UIView *receiver, SEL selector) {
     if (OriginalShortsActionContainerLayout != NULL) {
@@ -3759,6 +3776,14 @@ void YTKACEInstallContentVisibilityHooks(void) {
                               @"layoutSubviews",
                               (IMP)YTKACEShortsActionContainerLayout,
                               &OriginalShortsActionContainerLayout);
+    YTKACEInstallInstanceHook(@"_ASDisplayView",
+                              @"setHidden:",
+                              (IMP)YTKACEShortsActionSetHidden,
+                              &OriginalShortsActionSetHidden);
+    YTKACEInstallInstanceHook(@"_ASDisplayView",
+                              @"setAccessibilityLabel:",
+                              (IMP)YTKACEShortsActionSetLabel,
+                              &OriginalShortsActionSetLabel);
     YTKACEInstallInstanceHook(@"YTInnerTubeCollectionViewController",
                               @"addSectionsFromArray:",
                               (IMP)YTKACEAddSections,
