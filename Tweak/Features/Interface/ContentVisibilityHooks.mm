@@ -5,9 +5,11 @@
 #import "AiSList.h"
 
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
+#import <string.h>
 
 static BOOL YTKACEShortsSuggestionPillHidden(void) {
     id stored = [NSUserDefaults.standardUserDefaults objectForKey:@"YTKACE.Preference.Shorts.SuggestionPillHidden"];
@@ -3626,6 +3628,204 @@ static void YTKACEWatchNextAddSections(id receiver, SEL selector, id sections) {
     ((void (*)(id, SEL, id))OriginalWatchNextAddSections)(receiver, selector, YTKACEWatchNextFilter(receiver, sections));
 }
 
+static IMP OriginalWatchNextPortraitDidLayout;
+static IMP OriginalWatchNextPortraitTransition;
+static NSTimeInterval YTKACEThumbnailTraceStarted;
+static NSUInteger YTKACEThumbnailTraceGeneration;
+static BOOL YTKACEThumbnailTraceScheduled;
+static NSMutableDictionary<NSIndexPath *, NSString *> *YTKACEThumbnailTraceLastSample;
+
+static UICollectionView *YTKACEWatchNextFindList(UIView *view) {
+    if ([view isKindOfClass:UICollectionView.class]) return (UICollectionView *)view;
+    for (UIView *child in view.subviews) {
+        UICollectionView *collection = YTKACEWatchNextFindList(child);
+        if (collection != nil) return collection;
+    }
+    return nil;
+}
+
+static UIView *YTKACEWatchNextFindThumbnail(UIView *view, NSUInteger depth) {
+    if (depth == 0) return nil;
+    if ([view.accessibilityIdentifier.lowercaseString containsString:@"thumbnail"] &&
+        CGRectGetWidth(view.bounds) > 24 && CGRectGetHeight(view.bounds) > 24) return view;
+    for (UIView *child in view.subviews) {
+        UIView *thumbnail = YTKACEWatchNextFindThumbnail(child, depth - 1);
+        if (thumbnail != nil) return thumbnail;
+    }
+    return nil;
+}
+
+static BOOL YTKACEWatchNextIsPortraitWindow(UIWindow *window) {
+    return window != nil && CGRectGetWidth(window.bounds) < CGRectGetHeight(window.bounds);
+}
+
+static id YTKACEWatchNextThumbnailValueWithWidth(id value, CGFloat width) {
+    if (![value isKindOfClass:NSValue.class]) return value;
+    NSValue *boxed = value;
+    if (strcmp(boxed.objCType, @encode(CGRect)) == 0) {
+        CGRect rect = boxed.CGRectValue;
+        if (rect.size.width == width) return value;
+        rect.size.width = width;
+        return [NSValue valueWithCGRect:rect];
+    }
+    if (strcmp(boxed.objCType, @encode(CGSize)) == 0) {
+        CGSize size = boxed.CGSizeValue;
+        if (size.width == width) return value;
+        size.width = width;
+        return [NSValue valueWithCGSize:size];
+    }
+    return value;
+}
+
+static void YTKACEWatchNextFinishThumbnailWidthAnimation(CALayer *layer) {
+    for (NSString *key in layer.animationKeys) {
+        CAAnimation *animation = [layer animationForKey:key];
+        if (![animation isKindOfClass:CAPropertyAnimation.class]) continue;
+        NSString *path = ((CAPropertyAnimation *)animation).keyPath;
+        if ([path isEqualToString:@"bounds.size.width"]) {
+            YTKACEDebugLog(@"thumbnail-trace", @"removed width animation from %@", NSStringFromClass(layer.class));
+            [layer removeAnimationForKey:key];
+            continue;
+        }
+        if ((![path isEqualToString:@"bounds"] && ![path isEqualToString:@"bounds.size"]) ||
+            ![animation isKindOfClass:CABasicAnimation.class]) continue;
+
+        CABasicAnimation *resize = (CABasicAnimation *)animation;
+        CGFloat width = resize.additive ? 0 : CGRectGetWidth(layer.bounds);
+        id from = YTKACEWatchNextThumbnailValueWithWidth(resize.fromValue, width);
+        id to = YTKACEWatchNextThumbnailValueWithWidth(resize.toValue, width);
+        id by = YTKACEWatchNextThumbnailValueWithWidth(resize.byValue, 0);
+        if (from != resize.fromValue || to != resize.toValue || by != resize.byValue) {
+            // Keep the timing and the vertical components of a combined bounds animation.
+            CABasicAnimation *updated = [resize copy];
+            updated.fromValue = from;
+            updated.toValue = to;
+            updated.byValue = by;
+            YTKACEDebugLog(@"thumbnail-trace", @"fixed width in %@ animation on %@", path, NSStringFromClass(layer.class));
+            [layer addAnimation:updated forKey:key];
+        }
+    }
+    if (layer.mask != nil) YTKACEWatchNextFinishThumbnailWidthAnimation(layer.mask);
+    for (CALayer *child in layer.sublayers) {
+        YTKACEWatchNextFinishThumbnailWidthAnimation(child);
+    }
+}
+
+static void YTKACEThumbnailTraceLayer(CALayer *layer, NSString *role, NSMutableArray<NSString *> *details) {
+    CALayer *visual = layer.presentationLayer ?: layer;
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (NSString *key in layer.animationKeys) {
+        CAAnimation *animation = [layer animationForKey:key];
+        if ([animation isKindOfClass:CAPropertyAnimation.class]) {
+            [paths addObject:((CAPropertyAnimation *)animation).keyPath ?: @"property"];
+        } else {
+            [paths addObject:NSStringFromClass(animation.class) ?: @"animation"];
+        }
+    }
+    [details addObject:[NSString stringWithFormat:@"%@/%@ model=%@ visual=%@ origin=%.0f/%.0f alpha=%.2f contents=%d/%d clip=%d hidden=%d anim=%@",
+        role, NSStringFromClass(layer.class), NSStringFromCGRect(CGRectIntegral(layer.frame)),
+        NSStringFromCGRect(CGRectIntegral(visual.frame)), layer.bounds.origin.x, visual.bounds.origin.x,
+        visual.opacity, layer.contents != nil, visual.contents != nil, visual.masksToBounds,
+        visual.hidden, [paths componentsJoinedByString:@","]]];
+    if (!CATransform3DIsIdentity(visual.transform)) {
+        CATransform3D transform = visual.transform;
+        [details addObject:[NSString stringWithFormat:@"transform xx=%.2f xz=%.2f zx=%.2f perspective=%.4f x=%.0f",
+                            transform.m11, transform.m13, transform.m31, transform.m34, transform.m41]];
+    }
+    if ([visual isKindOfClass:CAShapeLayer.class]) {
+        CGPathRef path = ((CAShapeLayer *)visual).path;
+        if (path != NULL) {
+            [details addObject:[NSString stringWithFormat:@"shape=%@", NSStringFromCGRect(CGRectIntegral(CGPathGetBoundingBox(path)))]];
+        }
+    }
+}
+
+static void YTKACEThumbnailTraceImageLayers(CALayer *layer, NSMutableArray<NSString *> *details, NSUInteger depth) {
+    if (depth == 0 || details.count >= 14) return;
+    if (layer.contents != nil || layer.animationKeys.count > 0) {
+        YTKACEThumbnailTraceLayer(layer, @"image-layer", details);
+    }
+    if (layer.mask != nil) YTKACEThumbnailTraceLayer(layer.mask, @"mask", details);
+    for (CALayer *child in layer.sublayers) {
+        YTKACEThumbnailTraceImageLayers(child, details, depth - 1);
+    }
+}
+
+static void YTKACEThumbnailTraceSample(UIViewController *receiver, UICollectionView *list) {
+    double elapsed = NSProcessInfo.processInfo.systemUptime - YTKACEThumbnailTraceStarted;
+    if (elapsed > 1.5 || !YTKACEWatchNextIsPortraitWindow(receiver.viewIfLoaded.window)) return;
+    for (UICollectionViewCell *cell in list.visibleCells) {
+        NSIndexPath *index = [list indexPathForCell:cell];
+        if (index == nil) continue;
+        UIView *thumbnail = YTKACEWatchNextFindThumbnail(cell.contentView, 8);
+        NSMutableArray<NSString *> *details = [NSMutableArray array];
+        YTKACEThumbnailTraceLayer(cell.layer, @"card", details);
+        if (thumbnail != nil) {
+            for (UIView *view = thumbnail; view != nil && view != cell; view = view.superview) {
+                YTKACEThumbnailTraceLayer(view.layer, view == thumbnail ? @"thumbnail" : @"ancestor", details);
+                if (view != thumbnail && view.layer.mask != nil) {
+                    YTKACEThumbnailTraceLayer(view.layer.mask, @"ancestor-mask", details);
+                }
+            }
+            YTKACEThumbnailTraceImageLayers(thumbnail.layer, details, 8);
+        } else {
+            [details addObject:@"thumbnail missing"];
+        }
+        NSString *sample = [details componentsJoinedByString:@" | "];
+        if ([sample isEqualToString:YTKACEThumbnailTraceLastSample[index]]) continue;
+        YTKACEThumbnailTraceLastSample[index] = sample;
+        YTKACEDebugLog(@"thumbnail-trace", @"t=%.0fms card=%ld:%ld listOffsetY=%.0f %@",
+                      elapsed * 1000, (long)index.section, (long)index.item, list.contentOffset.y, sample);
+    }
+}
+
+static void YTKACEWatchNextPortraitDidLayout(UIViewController *receiver, SEL selector) {
+    ((void (*)(id, SEL))OriginalWatchNextPortraitDidLayout)(receiver, selector);
+    if (YTKACEThumbnailTraceStarted == 0 ||
+        NSProcessInfo.processInfo.systemUptime - YTKACEThumbnailTraceStarted > 1.5) return;
+    UIView *view = receiver.viewIfLoaded;
+    if (!YTKACEWatchNextIsPortraitWindow(view.window)) return;
+    UICollectionView *list = YTKACEWatchNextFindList(view);
+    if (YTKACEDebugLogsEnabled() && !YTKACEThumbnailTraceScheduled && list != nil) {
+        YTKACEThumbnailTraceScheduled = YES;
+        YTKACEDebugLog(@"thumbnail-trace", @"first portrait layout list=%.0fx%.0f cells=%lu",
+                      list.bounds.size.width, list.bounds.size.height, (unsigned long)list.visibleCells.count);
+        YTKACEThumbnailTraceSample(receiver, list);
+        NSUInteger generation = YTKACEThumbnailTraceGeneration;
+        __weak UIViewController *weakReceiver = receiver;
+        __weak UICollectionView *weakList = list;
+        for (int frame = 1; frame <= 40; frame++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(frame * (NSEC_PER_SEC / 30))),
+                           dispatch_get_main_queue(), ^{
+                if (generation == YTKACEThumbnailTraceGeneration && YTKACEDebugLogsEnabled()) {
+                    YTKACEThumbnailTraceSample(weakReceiver, weakList);
+                }
+            });
+        }
+    }
+    for (UICollectionViewCell *cell in list.visibleCells) {
+        CGFloat width = CGRectGetWidth(cell.bounds);
+        if (width < CGRectGetWidth(list.bounds) * 0.9) continue;
+        UIView *thumbnail = YTKACEWatchNextFindThumbnail(cell.contentView, 8);
+        if (thumbnail == nil || CGRectGetWidth([thumbnail convertRect:thumbnail.bounds toView:cell]) < width * 0.9) continue;
+        YTKACEWatchNextFinishThumbnailWidthAnimation(thumbnail.layer);
+    }
+}
+
+static void YTKACEWatchNextPortraitTransition(id receiver, SEL selector, NSInteger next, NSInteger previous) {
+    if (previous == 3 && next == 2) {
+        YTKACEThumbnailTraceStarted = NSProcessInfo.processInfo.systemUptime;
+        YTKACEThumbnailTraceGeneration++;
+        YTKACEThumbnailTraceScheduled = NO;
+        YTKACEThumbnailTraceLastSample = YTKACEDebugLogsEnabled() ? [NSMutableDictionary dictionary] : nil;
+        YTKACEDebugLog(@"thumbnail-trace", @"fullscreen to watch page, width-only patch");
+    } else if (next != 2) {
+        YTKACEThumbnailTraceStarted = 0;
+        YTKACEThumbnailTraceGeneration++;
+    }
+    ((void (*)(id, SEL, NSInteger, NSInteger))OriginalWatchNextPortraitTransition)(receiver, selector, next, previous);
+}
+
 // Normal Home Layout: YouTube's Home header recomputes the feed's top inset in
 // updateCollectionViewInsetsIfNeeded, and when the inset changes it scrolls the
 // feed back to the top. While that runs, drop a snap to the top of a feed that
@@ -3713,6 +3913,13 @@ void YTKACEInstallContentVisibilityHooks(void) {
                               (IMP)YTKACEWatchNextFilteredSections, &OriginalWatchNextFilteredSections);
     YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"addSectionsFromArray:",
                               (IMP)YTKACEWatchNextAddSections, &OriginalWatchNextAddSections);
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        [NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] isEqualToString:@"21.47.6"]) {
+        YTKACEInstallInstanceHook(@"YTWatchViewController", @"watchViewWillTransitionToLayout:fromLayout:",
+                                  (IMP)YTKACEWatchNextPortraitTransition, &OriginalWatchNextPortraitTransition);
+        YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"viewDidLayoutSubviews",
+                                  (IMP)YTKACEWatchNextPortraitDidLayout, &OriginalWatchNextPortraitDidLayout);
+    }
     YTKACEInstallInstanceHook(
         @"YTAppCollectionViewController",
         @"setupSectionListWithModel:isLoadingMore:isRefreshingFromContinuation:"
