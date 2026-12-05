@@ -9,6 +9,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
+#import <string.h>
 
 static BOOL YTKACEShortsSuggestionPillHidden(void) {
     id stored = [NSUserDefaults.standardUserDefaults objectForKey:@"YTKACE.Preference.Shorts.SuggestionPillHidden"];
@@ -3671,20 +3672,53 @@ static BOOL YTKACEWatchNextIsPortraitWindow(UIWindow *window) {
     return window != nil && CGRectGetWidth(window.bounds) < CGRectGetHeight(window.bounds);
 }
 
-static void YTKACEWatchNextFinishThumbnailResize(CALayer *layer) {
+static id YTKACEWatchNextThumbnailValueWithWidth(id value, CGFloat width) {
+    if (![value isKindOfClass:NSValue.class]) return value;
+    NSValue *boxed = value;
+    if (strcmp(boxed.objCType, @encode(CGRect)) == 0) {
+        CGRect rect = boxed.CGRectValue;
+        if (rect.size.width == width) return value;
+        rect.size.width = width;
+        return [NSValue valueWithCGRect:rect];
+    }
+    if (strcmp(boxed.objCType, @encode(CGSize)) == 0) {
+        CGSize size = boxed.CGSizeValue;
+        if (size.width == width) return value;
+        size.width = width;
+        return [NSValue valueWithCGSize:size];
+    }
+    return value;
+}
+
+static void YTKACEWatchNextFinishThumbnailWidthAnimation(CALayer *layer) {
     for (NSString *key in layer.animationKeys) {
         CAAnimation *animation = [layer animationForKey:key];
         if (![animation isKindOfClass:CAPropertyAnimation.class]) continue;
         NSString *path = ((CAPropertyAnimation *)animation).keyPath;
-        if ([path isEqualToString:@"bounds"] || [path hasPrefix:@"bounds."] ||
-            [path isEqualToString:@"position"] || [path hasPrefix:@"position."] ||
-            [path isEqualToString:@"path"]) {
+        if ([path isEqualToString:@"bounds.size.width"]) {
             [layer removeAnimationForKey:key];
+            continue;
+        }
+        if ((![path isEqualToString:@"bounds"] && ![path isEqualToString:@"bounds.size"]) ||
+            ![animation isKindOfClass:CABasicAnimation.class]) continue;
+
+        CABasicAnimation *resize = (CABasicAnimation *)animation;
+        CGFloat width = resize.additive ? 0 : CGRectGetWidth(layer.bounds);
+        id from = YTKACEWatchNextThumbnailValueWithWidth(resize.fromValue, width);
+        id to = YTKACEWatchNextThumbnailValueWithWidth(resize.toValue, width);
+        id by = YTKACEWatchNextThumbnailValueWithWidth(resize.byValue, 0);
+        if (from != resize.fromValue || to != resize.toValue || by != resize.byValue) {
+            // Keep the timing and the vertical components of a combined bounds animation.
+            CABasicAnimation *updated = [resize copy];
+            updated.fromValue = from;
+            updated.toValue = to;
+            updated.byValue = by;
+            [layer addAnimation:updated forKey:key];
         }
     }
-    if (layer.mask != nil) YTKACEWatchNextFinishThumbnailResize(layer.mask);
+    if (layer.mask != nil) YTKACEWatchNextFinishThumbnailWidthAnimation(layer.mask);
     for (CALayer *child in layer.sublayers) {
-        YTKACEWatchNextFinishThumbnailResize(child);
+        YTKACEWatchNextFinishThumbnailWidthAnimation(child);
     }
 }
 
@@ -3702,7 +3736,7 @@ static void YTKACEWatchNextPortraitDidLayout(UIViewController *receiver, SEL sel
         if (width < CGRectGetWidth(list.bounds) * 0.9) continue;
         UIView *thumbnail = YTKACEWatchNextFindThumbnail(cell.contentView, 8);
         if (thumbnail == nil || CGRectGetWidth([thumbnail convertRect:thumbnail.bounds toView:cell]) < width * 0.9) continue;
-        if (finishThumbnailResize) YTKACEWatchNextFinishThumbnailResize(thumbnail.layer);
+        if (finishThumbnailResize) YTKACEWatchNextFinishThumbnailWidthAnimation(thumbnail.layer);
         if (learnPortraitState) {
             int state = YTKACEWatchNextElementsOrientation(YTKACEWatchNextElementsCollector());
             if (state >= 0) {
