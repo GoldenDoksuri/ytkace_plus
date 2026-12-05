@@ -52,6 +52,7 @@ static void YTKACEPausedLayout(UIView *receiver, SEL selector);
 static void YTKACEInteractiveStickerLayout(UIView *receiver, SEL selector);
 static NSArray<NSArray<NSString *> *> *YTKACEShortsRules(void);
 static void YTKACERefreshShortsRail(UIView *root);
+static void YTKACEObserveShortsRailAction(UIView *root, UIView *action, BOOL mayStart);
 extern "C" NSString *YTKACEElementIconName(UIView *view);
 extern "C" NSString *YTKACEElementIconNameForNode(id node);
 static NSString *const YTKACEShortsSaveHiddenKey = @"YTKACE.Preference.Shorts.SaveHidden";
@@ -338,6 +339,12 @@ extern "C" void YTKACEShortsConsiderActionView(UIView *view) {
             objc_setAssociatedObject(parent, YTKACEShortsRailLayoutAssociation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         YTKACERefreshShortsRail(root);
+        if (identified) {
+            YTKACEObserveShortsRailAction(root, view,
+                ![identifier isEqualToString:@"id.ytkace_dislike_button"]);
+        } else if (YTKACEShortsKeepActionHidden(view)) {
+            YTKACEObserveShortsRailAction(root, view, YES);
+        }
     } else if (identified) {
         YTKACESetShortsActionHidden(view, YTKACEShortsHiddenActionKey(view, view, NULL));
     }
@@ -515,6 +522,127 @@ static void YTKACERefreshShortsRail(UIView *root) {
         YTKACEApplyShortsActionVisibility(root);
         YTKACECompactShortsRail(root);
     }];
+}
+
+@interface YTKACEShortsRailReveal : NSObject
+@property(nonatomic, weak) UIView *root;
+- (void)observeAction:(UIView *)action mayStart:(BOOL)mayStart;
+@end
+
+@implementation YTKACEShortsRailReveal {
+    NSHashTable<UIView *> *_seen;
+    NSMapTable<UIView *, NSArray *> *_masks;
+    CADisplayLink *_displayLink;
+    NSArray *_previousLayout;
+    CFTimeInterval _startedAt;
+    CFTimeInterval _stableSince;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _seen = [NSHashTable weakObjectsHashTable];
+        _masks = [NSMapTable weakToStrongObjectsMapTable];
+    }
+    return self;
+}
+
+- (void)maskAction:(UIView *)view {
+    NSArray *existing = [_masks objectForKey:view];
+    if (existing != nil && view.layer.mask == existing[1]) return;
+    CALayer *blank = [CALayer layer];
+    [_masks setObject:@[view.layer.mask ?: NSNull.null, blank] forKey:view];
+    view.layer.mask = blank;
+}
+
+- (void)finish {
+    [_displayLink invalidate];
+    _displayLink = nil;
+    _previousLayout = nil;
+    for (UIView *view in _masks.keyEnumerator) {
+        NSArray *masks = [_masks objectForKey:view];
+        if (view.layer.mask == masks[1]) {
+            view.layer.mask = masks[0] == NSNull.null ? nil : masks[0];
+        }
+    }
+    [_masks removeAllObjects];
+}
+
+- (NSArray *)maskRailAndReadLayout {
+    UIView *root = self.root;
+    NSMutableArray<UIView *> *actions = [NSMutableArray array];
+    YTKACECollectShortsActions(root, root, YES, actions);
+    NSMutableArray *layout = [NSMutableArray arrayWithCapacity:actions.count];
+    for (UIView *view in actions) {
+        if (YTKACEShortsRailRoot(view) != root) continue;
+        [_seen addObject:view];
+        [self maskAction:view];
+        [layout addObject:@[
+            [NSValue valueWithNonretainedObject:view],
+            [NSValue valueWithCGRect:[view convertRect:view.bounds toView:root]],
+            @(view.hidden)
+        ]];
+    }
+    return layout;
+}
+
+- (void)checkLayout:(CADisplayLink *)displayLink {
+    UIView *root = self.root;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (root.window == nil || !YTKACEAnyShortsActionHidden()) {
+        [self finish];
+    } else {
+        [root layoutIfNeeded];
+        YTKACERefreshShortsRail(root);
+        NSArray *layout = [self maskRailAndReadLayout];
+        CFTimeInterval now = displayLink.timestamp;
+        if (![layout isEqualToArray:_previousLayout]) {
+            _previousLayout = layout;
+            _stableSince = now;
+        }
+        if ((layout.count != 0 && now - _stableSince >= 0.08) || now - _startedAt >= 0.28) {
+            [self finish];
+        }
+    }
+    [CATransaction commit];
+}
+
+- (void)observeAction:(UIView *)action mayStart:(BOOL)mayStart {
+    if (action.window == nil) {
+        [_seen removeObject:action];
+        return;
+    }
+    BOOL newAction = ![_seen containsObject:action];
+    if (newAction) [_seen addObject:action];
+    if (_displayLink == nil && (!newAction || !mayStart)) return;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [self maskAction:action];
+    if (_displayLink == nil) {
+        _startedAt = CACurrentMediaTime();
+        _stableSince = _startedAt;
+        _previousLayout = [self maskRailAndReadLayout];
+        _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(checkLayout:)];
+        [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    } else if (newAction) {
+        _stableSince = CACurrentMediaTime();
+    }
+    [CATransaction commit];
+}
+
+@end
+
+static void YTKACEObserveShortsRailAction(UIView *root, UIView *action, BOOL mayStart) {
+    static const void *association = &association;
+    YTKACEShortsRailReveal *reveal = objc_getAssociatedObject(root, association);
+    if (reveal == nil && mayStart && action.window != nil) {
+        reveal = [YTKACEShortsRailReveal new];
+        reveal.root = root;
+        objc_setAssociatedObject(root, association, reveal, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [reveal observeAction:action mayStart:mayStart];
 }
 
 static void YTKACEPositionShortsDownload(UIView *host,
