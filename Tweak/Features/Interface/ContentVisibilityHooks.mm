@@ -5,7 +5,6 @@
 #import "AiSList.h"
 
 #import <UIKit/UIKit.h>
-#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
@@ -3622,75 +3621,6 @@ static id YTKACEWatchNextFilteredSections(id receiver, SEL selector, id sections
 
 // More sections arrive here as the list scrolls.
 static IMP OriginalWatchNextAddSections;
-static IMP OriginalWatchNextTransition;
-static IMP OriginalWatchPageTransition;
-
-static UIViewController *YTKACEWatchNextController(UIViewController *controller) {
-    if ([controller isKindOfClass:NSClassFromString(@"YTWatchNextResultsViewController")]) return controller;
-    for (UIViewController *child in controller.childViewControllers) {
-        UIViewController *results = YTKACEWatchNextController(child);
-        if (results != nil) return results;
-    }
-    return nil;
-}
-
-static UICollectionView *YTKACEWatchNextCollection(UIView *view) {
-    if ([view isKindOfClass:UICollectionView.class]) return (UICollectionView *)view;
-    for (UIView *child in view.subviews) {
-        UICollectionView *list = YTKACEWatchNextCollection(child);
-        if (list != nil) return list;
-    }
-    return nil;
-}
-
-static void YTKACEHoldWatchNextDuringPortraitTransition(
-    UIViewController *controller, CGSize size, id<UIViewControllerTransitionCoordinator> coordinator
-) {
-    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
-        coordinator == nil || size.width >= size.height) return;
-    UIWindow *window = controller.viewIfLoaded.window;
-    CGSize previousSize = window == nil ? controller.viewIfLoaded.bounds.size : window.bounds.size;
-    if (previousSize.width <= previousSize.height &&
-        !UIInterfaceOrientationIsLandscape(window.windowScene.interfaceOrientation)) return;
-
-    UIViewController *results = YTKACEWatchNextController(controller);
-    UICollectionView *list = YTKACEWatchNextCollection(results.viewIfLoaded);
-    static const void *transitionKey = &transitionKey;
-    if (list == nil || objc_getAssociatedObject(list, transitionKey) != nil) return;
-
-    CALayer *mask = [CALayer layer];
-    CALayer *originalMask = list.layer.mask;
-    __weak UICollectionView *weakList = list;
-    BOOL registered = [coordinator animateAlongsideTransition:nil
-        completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UICollectionView *collection = weakList;
-                if (collection == nil || objc_getAssociatedObject(collection, transitionKey) != mask) return;
-                [UIView performWithoutAnimation:^{
-                    [collection.superview layoutIfNeeded];
-                    [collection.collectionViewLayout invalidateLayout];
-                    [collection layoutIfNeeded];
-                    if (collection.layer.mask == mask) collection.layer.mask = originalMask;
-                    objc_setAssociatedObject(collection, transitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                }];
-            });
-        }];
-    if (!registered) return;
-    objc_setAssociatedObject(list, transitionKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [UIView performWithoutAnimation:^{ list.layer.mask = mask; }];
-}
-
-static void YTKACEWatchNextTransition(UIViewController *receiver, SEL selector, CGSize size,
-                                      id<UIViewControllerTransitionCoordinator> coordinator) {
-    YTKACEHoldWatchNextDuringPortraitTransition(receiver, size, coordinator);
-    ((void (*)(id, SEL, CGSize, id))OriginalWatchNextTransition)(receiver, selector, size, coordinator);
-}
-
-static void YTKACEWatchPageTransition(UIViewController *receiver, SEL selector, CGSize size,
-                                      id<UIViewControllerTransitionCoordinator> coordinator) {
-    YTKACEHoldWatchNextDuringPortraitTransition(receiver, size, coordinator);
-    ((void (*)(id, SEL, CGSize, id))OriginalWatchPageTransition)(receiver, selector, size, coordinator);
-}
 
 static void YTKACEWatchNextAddSections(id receiver, SEL selector, id sections) {
     ((void (*)(id, SEL, id))OriginalWatchNextAddSections)(receiver, selector, YTKACEWatchNextFilter(receiver, sections));
@@ -3783,10 +3713,6 @@ void YTKACEInstallContentVisibilityHooks(void) {
                               (IMP)YTKACEWatchNextFilteredSections, &OriginalWatchNextFilteredSections);
     YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"addSectionsFromArray:",
                               (IMP)YTKACEWatchNextAddSections, &OriginalWatchNextAddSections);
-    YTKACEInstallInstanceHook(@"YTWatchNextResultsViewController", @"viewWillTransitionToSize:withTransitionCoordinator:",
-                              (IMP)YTKACEWatchNextTransition, &OriginalWatchNextTransition);
-    YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewWillTransitionToSize:withTransitionCoordinator:",
-                              (IMP)YTKACEWatchPageTransition, &OriginalWatchPageTransition);
     YTKACEInstallInstanceHook(
         @"YTAppCollectionViewController",
         @"setupSectionListWithModel:isLoadingMore:isRefreshingFromContinuation:"
