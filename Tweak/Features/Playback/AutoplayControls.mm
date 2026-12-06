@@ -264,6 +264,7 @@ static IMP OriginalInlinePlaybackUnmutedAtStart;
 static IMP OriginalInlineWatchTransition;
 static IMP OriginalInlinePreviewSetEntry;
 static IMP OriginalInlinePreviewSetPlayerResponse;
+static IMP OriginalInlinePreviewPlaybackWillStart;
 static thread_local BOOL YTKACEHomePreviewStartingMuted;
 static const void *YTKACEHomePreviewHandledResponse = &YTKACEHomePreviewHandledResponse;
 
@@ -273,8 +274,9 @@ static id YTKACEInlinePreviewValue(id receiver, NSString *name) {
 }
 
 static BOOL YTKACEInlinePreviewIsHome(id receiver) {
-    id overlay = YTKACEInlinePreviewValue(receiver, @"impPlayerOverlayView");
     SEL home = NSSelectorFromString(@"isOnHomeSurface");
+    id overlay = [receiver respondsToSelector:home] ? receiver :
+        YTKACEInlinePreviewValue(receiver, @"impPlayerOverlayView");
     if ([overlay respondsToSelector:home] && ((BOOL (*)(id, SEL))objc_msgSend)(overlay, home)) return YES;
     for (NSUInteger depth = 0; receiver != nil && depth < 20; depth++) {
         id browseID = YTKACEInlinePreviewValue(receiver, @"browseIdentifier") ?:
@@ -321,12 +323,17 @@ static void YTKACEInlinePreviewSetPlayerResponse(id receiver, SEL selector, id r
     }
     ((void (*)(id, SEL, id, id))OriginalInlinePreviewSetPlayerResponse)(receiver, selector, response, nonce);
     YTKACEHomePreviewStartingMuted = previous;
-    if (startsMuted) {
-        id overlay = YTKACEInlinePreviewValue(receiver, @"impPlayerOverlayView");
-        SEL setSound = NSSelectorFromString(@"setAudioSoundOn:");
-        if ([overlay respondsToSelector:setSound]) {
-            ((void (*)(id, SEL, BOOL))objc_msgSend)(overlay, setSound, NO);
-        }
+}
+
+static void YTKACEInlinePreviewPlaybackWillStart(UIView *overlay, SEL selector) {
+    ((void (*)(id, SEL))OriginalInlinePreviewPlaybackWillStart)(overlay, selector);
+    if (!YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) || !YTKACEInlinePreviewIsHome(overlay)) return;
+
+    // Returning to a thumbnail can reuse its response and its audio icon.
+    SEL setSound = NSSelectorFromString(@"setAudioSoundOn:");
+    if ([overlay respondsToSelector:setSound]) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(overlay, setSound, NO);
+        YTKACEDebugLog(@"home-preview-audio", @"reset sound icon at preview start");
     }
 }
 
@@ -351,6 +358,8 @@ void YTKACEInstallAutoplayHooks(void) {
                               (IMP)YTKACEInlinePreviewSetEntry, &OriginalInlinePreviewSetEntry);
     YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayViewController", @"setPlayerResponse:CPN:",
                               (IMP)YTKACEInlinePreviewSetPlayerResponse, &OriginalInlinePreviewSetPlayerResponse);
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"playbackWillStart",
+                              (IMP)YTKACEInlinePreviewPlaybackWillStart, &OriginalInlinePreviewPlaybackWillStart);
     YTKACEInstallInstanceHook(@"YTHotConfig", @"isInlineMutedEnabled",
                               (IMP)YTKACEInlineMutedEnabled, &OriginalInlineMutedEnabled);
     YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackContainerController", @"isInlineMutedPlayBackEnabled",
