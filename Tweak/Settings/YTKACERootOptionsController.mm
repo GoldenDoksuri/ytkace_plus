@@ -708,9 +708,21 @@ UIViewController *YTKACEMakeDownloadLogController(void) {
 
 @end
 
+@interface YTKACESettingsNavigationController : UINavigationController
+@end
+
+@implementation YTKACESettingsNavigationController
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    YTKACETabPortraitSettingsDidAppear(self);
+}
+
+@end
+
 UINavigationController *YTKACEMakeSettingsNavigationController(void) {
     YTKACERootOptionsController *root = [YTKACERootOptionsController new];
-    UINavigationController *navigation = [[UINavigationController alloc]
+    UINavigationController *navigation = [[YTKACESettingsNavigationController alloc]
         initWithRootViewController:root];
     navigation.modalPresentationStyle = UIModalPresentationFullScreen;
     objc_setAssociatedObject(navigation, YTKACEOwnedNavigationKey, @YES,

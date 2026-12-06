@@ -1186,6 +1186,9 @@ willDisplayHeaderView:(UIView *)view
     NSDictionary *item = objc_getAssociatedObject(sender, YTKACEItemAssociation);
     NSString *key = item[@"key"];
     YTKACESetPreference(key, sender.isOn);
+    if ([key isEqualToString:@"YTKACE.Preference.Feed.HomePortraitOnly"]) {
+        YTKACETabPortraitSettingsDidAppear(self.navigationController ?: self);
+    }
     if ([key isEqualToString:YTKACEOLEDKey]) {
         YTKACEApplyAppearance(self);
         self.tableView.backgroundColor = YTKACESettingsBackground();
