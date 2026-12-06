@@ -3573,6 +3573,13 @@ static void YTKACESetupSectionList(id receiver, SEL selector, id model, BOOL loa
         ((void (*)(id, SEL, id, BOOL, BOOL, BOOL))OriginalSetupSectionList)(
             receiver, selector, model, loadingMore, refreshing, preserveHeader);
     }
+    if (!loadingMore && NSThread.isMainThread &&
+        YTKACEFeatureEnabled(@"YTKACE.Preference.Feed.HomePortraitOnly") &&
+        [receiver isKindOfClass:UIViewController.class] &&
+        YTKACEShortsSurface(receiver) == YTKACEFeedSurfaceHome) {
+        UIWindow *window = ((UIViewController *)receiver).viewIfLoaded.window;
+        if (window != nil) YTKACETabPortraitInitializeTab(@"FEwhat_to_watch", window);
+    }
 }
 
 // Suggested videos and comments under the player are sections of the watch
@@ -3899,6 +3906,8 @@ static void YTKACETabPortraitHomeDidAppear(UIViewController *controller, SEL sel
     ((void (*)(id, SEL, BOOL))OriginalTabPortraitHomeDidAppear)(controller, selector, animated);
     if (YTKACEShortsSurface(controller) == YTKACEFeedSurfaceHome) {
         YTKACEPortraitStartupHome = controller;
+        UIWindow *window = controller.viewIfLoaded.window;
+        if (window != nil) YTKACETabPortraitInitializeTab(@"FEwhat_to_watch", window);
         YTKACETabPortraitInstallRootHook(controller.viewIfLoaded.window);
         YTKACETabPortraitRefresh();
     }
@@ -3927,6 +3936,11 @@ void YTKACETabPortraitDidSelect(NSString *identifier, UIWindow *window) {
     YTKACEDebugLog(@"tab-portrait", @"tab selection changed %@", identifier);
     YTKACETabPortraitInstallRootHook(window);
     YTKACETabPortraitRefresh();
+}
+
+void YTKACETabPortraitInitializeTab(NSString *identifier, UIWindow *window) {
+    if (YTKACEPortraitTabWindow == window && YTKACETabPortraitSelectedIdentifier().length != 0) return;
+    YTKACETabPortraitDidSelect(identifier, window);
 }
 
 static void YTKACETabPortraitWatchDidDisappear(UIViewController *receiver, SEL selector, BOOL animated) {

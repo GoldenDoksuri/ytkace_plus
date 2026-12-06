@@ -4115,6 +4115,17 @@ static void YTKACEPivotBarLayout(UIView *receiver, SEL selector) {
     if (OriginalPivotBarLayout != NULL) {
         ((void (*)(id, SEL))OriginalPivotBarLayout)(receiver, selector);
     }
+    UIWindow *window = receiver.window;
+    if (window != nil && YTKACEFeatureEnabled(@"YTKACE.Preference.Feed.HomePortraitOnly")) {
+        UIView *selected = YTKACESelectedPivotItem(receiver);
+        NSString *identifier = selected != nil ? YTKACEPivotItemIdentifier(selected) : nil;
+        if (identifier.length == 0) identifier = YTKACEFirstVisiblePivot;
+        if (identifier.length == 0 &&
+            ![NSUserDefaults.standardUserDefaults boolForKey:@"YTKACE.Preference.Tabs.Hidden.Home"]) {
+            identifier = @"FEwhat_to_watch";
+        }
+        if (identifier.length != 0) YTKACETabPortraitInitializeTab(identifier, window);
+    }
     YTKACEHideCreateViews(receiver);
     YTKACEApplyPivotBarBackground(receiver);
 }
