@@ -257,8 +257,69 @@ static void YTKACEUserNextEndpoint(id receiver, SEL selector, id endpoint) {
 // Videos playing in the feed while scrolling or when a finger rests on a
 // thumbnail (YouTube's "Playback in feeds").
 static NSString *const YTKACEFeedPreviewsKey = @"YTKACE.Preference.Feed.InlinePlaybackDisabled";
+static NSString *const YTKACEFeedPreviewStartMutedKey = @"YTKACE.Preference.Feed.HomePreviewStartsMuted";
 static IMP OriginalInlineMutedEnabled;
 static IMP OriginalInlineMutedPlaybackEnabled;
+static IMP OriginalInlinePlaybackUnmutedAtStart;
+static IMP OriginalInlineWatchTransition;
+static IMP OriginalInlinePreviewSetEntry;
+static IMP OriginalInlinePreviewSetPlayerResponse;
+static thread_local BOOL YTKACEHomePreviewStartingMuted;
+static const void *YTKACEHomePreviewHandledResponse = &YTKACEHomePreviewHandledResponse;
+
+static id YTKACEInlinePreviewValue(id receiver, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    return [receiver respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(receiver, selector) : nil;
+}
+
+static BOOL YTKACEInlinePreviewIsHome(id receiver) {
+    id overlay = YTKACEInlinePreviewValue(receiver, @"impPlayerOverlayView");
+    SEL home = NSSelectorFromString(@"isOnHomeSurface");
+    if ([overlay respondsToSelector:home] && ((BOOL (*)(id, SEL))objc_msgSend)(overlay, home)) return YES;
+    for (NSUInteger depth = 0; receiver != nil && depth < 20; depth++) {
+        id browseID = YTKACEInlinePreviewValue(receiver, @"browseIdentifier") ?:
+                      YTKACEInlinePreviewValue(receiver, @"browseID");
+        if ([browseID isKindOfClass:NSString.class] && [browseID length] != 0) {
+            return [browseID isEqualToString:@"FEwhat_to_watch"];
+        }
+        id parent = YTKACEInlinePreviewValue(receiver, @"parentResponder");
+        if (parent == nil && [receiver isKindOfClass:UIResponder.class]) parent = ((UIResponder *)receiver).nextResponder;
+        if (parent == receiver) break;
+        receiver = parent;
+    }
+    return NO;
+}
+
+static BOOL YTKACEInlinePlaybackUnmutedAtStart(id receiver, SEL selector) {
+    if (YTKACEHomePreviewStartingMuted) return NO;
+    return ((BOOL (*)(id, SEL))OriginalInlinePlaybackUnmutedAtStart)(receiver, selector);
+}
+
+static id YTKACEInlineWatchTransition(id receiver, SEL selector) {
+    BOOL previous = YTKACEHomePreviewStartingMuted;
+    if (YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(receiver)) {
+        YTKACEHomePreviewStartingMuted = YES;
+    }
+    id transition = ((id (*)(id, SEL))OriginalInlineWatchTransition)(receiver, selector);
+    YTKACEHomePreviewStartingMuted = previous;
+    return transition;
+}
+
+static void YTKACEInlinePreviewSetEntry(id receiver, SEL selector, id entry) {
+    objc_setAssociatedObject(receiver, YTKACEHomePreviewHandledResponse, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ((void (*)(id, SEL, id))OriginalInlinePreviewSetEntry)(receiver, selector, entry);
+}
+
+static void YTKACEInlinePreviewSetPlayerResponse(id receiver, SEL selector, id response, id nonce) {
+    BOOL previous = YTKACEHomePreviewStartingMuted;
+    if (response != nil && objc_getAssociatedObject(receiver, YTKACEHomePreviewHandledResponse) == nil &&
+        YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(receiver)) {
+        objc_setAssociatedObject(receiver, YTKACEHomePreviewHandledResponse, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        YTKACEHomePreviewStartingMuted = YES;
+    }
+    ((void (*)(id, SEL, id, id))OriginalInlinePreviewSetPlayerResponse)(receiver, selector, response, nonce);
+    YTKACEHomePreviewStartingMuted = previous;
+}
 
 static BOOL YTKACEInlineMutedEnabled(id receiver, SEL selector) {
     if (YTKACEFeatureEnabled(YTKACEFeedPreviewsKey)) return NO;
@@ -273,6 +334,14 @@ static BOOL YTKACEInlineMutedPlaybackEnabled(id receiver, SEL selector) {
 }
 
 void YTKACEInstallAutoplayHooks(void) {
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackStateControllerImpl", @"inlinePlaybackUnmutedAtStart",
+                              (IMP)YTKACEInlinePlaybackUnmutedAtStart, &OriginalInlinePlaybackUnmutedAtStart);
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackWatchController", @"impWatchTransition",
+                              (IMP)YTKACEInlineWatchTransition, &OriginalInlineWatchTransition);
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayViewController", @"setEntry:",
+                              (IMP)YTKACEInlinePreviewSetEntry, &OriginalInlinePreviewSetEntry);
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayViewController", @"setPlayerResponse:CPN:",
+                              (IMP)YTKACEInlinePreviewSetPlayerResponse, &OriginalInlinePreviewSetPlayerResponse);
     YTKACEInstallInstanceHook(@"YTHotConfig", @"isInlineMutedEnabled",
                               (IMP)YTKACEInlineMutedEnabled, &OriginalInlineMutedEnabled);
     YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackContainerController", @"isInlineMutedPlayBackEnabled",
