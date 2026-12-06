@@ -713,6 +713,14 @@ UIViewController *YTKACEMakeDownloadLogController(void) {
 
 @implementation YTKACESettingsNavigationController
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        YTKACEFeatureEnabled(@"YTKACE.Preference.Feed.HomePortraitOnly")) {
+        return UIInterfaceOrientationMaskPortrait;
+    }
+    return [super supportedInterfaceOrientations];
+}
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     YTKACETabPortraitSettingsDidAppear(self);
