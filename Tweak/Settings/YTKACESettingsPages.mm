@@ -2128,10 +2128,7 @@ static NSDictionary *YTKACEFeedDefinition(void) {
             YTKACEToggleDetail(@"Remove Filter Chips", @"Hide the filter chips at the top of Home and Subscriptions.",
                                @"YTKACE.Preference.Navigation.TopicsHidden"),
             YTKACEToggleDetail(@"Stop Feed Previews", @"Don't play videos in the feed when you scroll or rest a finger on them.",
-                               @"YTKACE.Preference.Feed.InlinePlaybackDisabled"),
-            YTKACEToggleDetail(@"Start Home Previews Muted",
-                               @"Start each Home feed preview with sound off, even when revisiting a video.",
-                               @"YTKACE.Preference.Feed.HomePreviewStartsMuted")
+                               @"YTKACE.Preference.Feed.InlinePlaybackDisabled")
         ],
         @[
             YTKACEToggle(@"Remove Shorts Shelves", @"YTKACE.Preference.Shorts.FeedHidden", @"", @""),

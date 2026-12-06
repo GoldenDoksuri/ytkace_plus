@@ -161,7 +161,6 @@ void YTKACERegisterDefaults(void) {
         @"YTKACE.Preference.Gestures.HUDPosition": @0,
         @"YTKACE.Preference.Tabs.Startup": @"",
         @"YTKACE.Preference.Feed.HomeTabsHidden": @NO,
-        @"YTKACE.Preference.Feed.HomePreviewStartsMuted": @NO,
         @"YTKACE.Preference.Feed.HomePortraitOnly": @NO,
         @"YTKACE.Preference.Shorts.LimitEnabled": @NO,
         @"YTKACE.Preference.Shorts.FeedHidden": @NO,

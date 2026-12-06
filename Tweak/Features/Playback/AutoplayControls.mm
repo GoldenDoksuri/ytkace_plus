@@ -257,113 +257,8 @@ static void YTKACEUserNextEndpoint(id receiver, SEL selector, id endpoint) {
 // Videos playing in the feed while scrolling or when a finger rests on a
 // thumbnail (YouTube's "Playback in feeds").
 static NSString *const YTKACEFeedPreviewsKey = @"YTKACE.Preference.Feed.InlinePlaybackDisabled";
-static NSString *const YTKACEFeedPreviewStartMutedKey = @"YTKACE.Preference.Feed.HomePreviewStartsMuted";
 static IMP OriginalInlineMutedEnabled;
 static IMP OriginalInlineMutedPlaybackEnabled;
-static IMP OriginalInlinePlaybackUnmutedAtStart;
-static IMP OriginalInlineWatchTransition;
-static IMP OriginalInlinePreviewSetEntry;
-static IMP OriginalInlinePreviewSetPlayerResponse;
-static IMP OriginalInlinePreviewPlaybackWillStart;
-static IMP OriginalInlinePreviewOverlayLayout;
-static IMP OriginalInlinePreviewAudioTap;
-static IMP OriginalInlinePreviewAudioIconTap;
-static thread_local BOOL YTKACEHomePreviewStartingMuted;
-static const void *YTKACEHomePreviewHandledResponse = &YTKACEHomePreviewHandledResponse;
-static const void *YTKACEHomePreviewMutedIcon = &YTKACEHomePreviewMutedIcon;
-
-static id YTKACEInlinePreviewValue(id receiver, NSString *name) {
-    SEL selector = NSSelectorFromString(name);
-    return [receiver respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(receiver, selector) : nil;
-}
-
-static BOOL YTKACEInlinePreviewIsHome(id receiver) {
-    SEL home = NSSelectorFromString(@"isOnHomeSurface");
-    id overlay = [receiver respondsToSelector:home] ? receiver :
-        YTKACEInlinePreviewValue(receiver, @"impPlayerOverlayView");
-    if ([overlay respondsToSelector:home] && ((BOOL (*)(id, SEL))objc_msgSend)(overlay, home)) return YES;
-    for (NSUInteger depth = 0; receiver != nil && depth < 20; depth++) {
-        id browseID = YTKACEInlinePreviewValue(receiver, @"browseIdentifier") ?:
-                      YTKACEInlinePreviewValue(receiver, @"browseID");
-        if ([browseID isKindOfClass:NSString.class] && [browseID length] != 0) {
-            return [browseID isEqualToString:@"FEwhat_to_watch"];
-        }
-        id parent = YTKACEInlinePreviewValue(receiver, @"parentResponder");
-        if (parent == nil && [receiver isKindOfClass:UIResponder.class]) parent = ((UIResponder *)receiver).nextResponder;
-        if (parent == receiver) break;
-        receiver = parent;
-    }
-    return NO;
-}
-
-static BOOL YTKACEInlinePlaybackUnmutedAtStart(id receiver, SEL selector) {
-    if (YTKACEHomePreviewStartingMuted) return NO;
-    return ((BOOL (*)(id, SEL))OriginalInlinePlaybackUnmutedAtStart)(receiver, selector);
-}
-
-static id YTKACEInlineWatchTransition(id receiver, SEL selector) {
-    BOOL previous = YTKACEHomePreviewStartingMuted;
-    if (YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(receiver)) {
-        YTKACEHomePreviewStartingMuted = YES;
-    }
-    id transition = ((id (*)(id, SEL))OriginalInlineWatchTransition)(receiver, selector);
-    YTKACEHomePreviewStartingMuted = previous;
-    return transition;
-}
-
-static void YTKACEInlinePreviewSetEntry(id receiver, SEL selector, id entry) {
-    objc_setAssociatedObject(receiver, YTKACEHomePreviewHandledResponse, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ((void (*)(id, SEL, id))OriginalInlinePreviewSetEntry)(receiver, selector, entry);
-}
-
-static void YTKACEInlinePreviewSetPlayerResponse(id receiver, SEL selector, id response, id nonce) {
-    BOOL previous = YTKACEHomePreviewStartingMuted;
-    BOOL startsMuted = response != nil &&
-        objc_getAssociatedObject(receiver, YTKACEHomePreviewHandledResponse) == nil &&
-        YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(receiver);
-    if (startsMuted) {
-        objc_setAssociatedObject(receiver, YTKACEHomePreviewHandledResponse, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        YTKACEHomePreviewStartingMuted = YES;
-    }
-    ((void (*)(id, SEL, id, id))OriginalInlinePreviewSetPlayerResponse)(receiver, selector, response, nonce);
-    YTKACEHomePreviewStartingMuted = previous;
-}
-
-static void YTKACEInlinePreviewPlaybackWillStart(UIView *overlay, SEL selector) {
-    BOOL startsMuted = YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(overlay);
-    objc_setAssociatedObject(overlay, YTKACEHomePreviewMutedIcon, startsMuted ? @YES : nil,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ((void (*)(id, SEL))OriginalInlinePreviewPlaybackWillStart)(overlay, selector);
-    if (!startsMuted) return;
-
-    // Returning to a thumbnail can reuse its response and its audio icon.
-    SEL setSound = NSSelectorFromString(@"setAudioSoundOn:");
-    if ([overlay respondsToSelector:setSound]) {
-        ((void (*)(id, SEL, BOOL))objc_msgSend)(overlay, setSound, NO);
-        YTKACEDebugLog(@"home-preview-audio", @"reset sound icon at preview start");
-    }
-}
-
-static void YTKACEInlinePreviewOverlayLayout(UIView *overlay, SEL selector) {
-    BOOL previous = YTKACEHomePreviewStartingMuted;
-    if (objc_getAssociatedObject(overlay, YTKACEHomePreviewMutedIcon) != nil &&
-        YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey)) {
-        // YouTube re-reads the previous preview's sound preference during layout.
-        YTKACEHomePreviewStartingMuted = YES;
-    }
-    ((void (*)(id, SEL))OriginalInlinePreviewOverlayLayout)(overlay, selector);
-    YTKACEHomePreviewStartingMuted = previous;
-}
-
-static void YTKACEInlinePreviewAudioTap(UIView *overlay, SEL selector, id sender) {
-    objc_setAssociatedObject(overlay, YTKACEHomePreviewMutedIcon, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ((void (*)(id, SEL, id))OriginalInlinePreviewAudioTap)(overlay, selector, sender);
-}
-
-static void YTKACEInlinePreviewAudioIconTap(UIView *overlay, SEL selector, id sender) {
-    objc_setAssociatedObject(overlay, YTKACEHomePreviewMutedIcon, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ((void (*)(id, SEL, id))OriginalInlinePreviewAudioIconTap)(overlay, selector, sender);
-}
 
 static BOOL YTKACEInlineMutedEnabled(id receiver, SEL selector) {
     if (YTKACEFeatureEnabled(YTKACEFeedPreviewsKey)) return NO;
@@ -378,22 +273,6 @@ static BOOL YTKACEInlineMutedPlaybackEnabled(id receiver, SEL selector) {
 }
 
 void YTKACEInstallAutoplayHooks(void) {
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackStateControllerImpl", @"inlinePlaybackUnmutedAtStart",
-                              (IMP)YTKACEInlinePlaybackUnmutedAtStart, &OriginalInlinePlaybackUnmutedAtStart);
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackWatchController", @"impWatchTransition",
-                              (IMP)YTKACEInlineWatchTransition, &OriginalInlineWatchTransition);
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayViewController", @"setEntry:",
-                              (IMP)YTKACEInlinePreviewSetEntry, &OriginalInlinePreviewSetEntry);
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayViewController", @"setPlayerResponse:CPN:",
-                              (IMP)YTKACEInlinePreviewSetPlayerResponse, &OriginalInlinePreviewSetPlayerResponse);
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"playbackWillStart",
-                              (IMP)YTKACEInlinePreviewPlaybackWillStart, &OriginalInlinePreviewPlaybackWillStart);
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"layoutSubviews",
-                              (IMP)YTKACEInlinePreviewOverlayLayout, &OriginalInlinePreviewOverlayLayout);
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"didTapAudioSoundView:",
-                              (IMP)YTKACEInlinePreviewAudioTap, &OriginalInlinePreviewAudioTap);
-    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"iconViewDidToggleAudioIcon:",
-                              (IMP)YTKACEInlinePreviewAudioIconTap, &OriginalInlinePreviewAudioIconTap);
     YTKACEInstallInstanceHook(@"YTHotConfig", @"isInlineMutedEnabled",
                               (IMP)YTKACEInlineMutedEnabled, &OriginalInlineMutedEnabled);
     YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackContainerController", @"isInlineMutedPlayBackEnabled",
