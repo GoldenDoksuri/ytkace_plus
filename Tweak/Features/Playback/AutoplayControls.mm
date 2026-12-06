@@ -265,8 +265,12 @@ static IMP OriginalInlineWatchTransition;
 static IMP OriginalInlinePreviewSetEntry;
 static IMP OriginalInlinePreviewSetPlayerResponse;
 static IMP OriginalInlinePreviewPlaybackWillStart;
+static IMP OriginalInlinePreviewOverlayLayout;
+static IMP OriginalInlinePreviewAudioTap;
+static IMP OriginalInlinePreviewAudioIconTap;
 static thread_local BOOL YTKACEHomePreviewStartingMuted;
 static const void *YTKACEHomePreviewHandledResponse = &YTKACEHomePreviewHandledResponse;
+static const void *YTKACEHomePreviewMutedIcon = &YTKACEHomePreviewMutedIcon;
 
 static id YTKACEInlinePreviewValue(id receiver, NSString *name) {
     SEL selector = NSSelectorFromString(name);
@@ -326,8 +330,11 @@ static void YTKACEInlinePreviewSetPlayerResponse(id receiver, SEL selector, id r
 }
 
 static void YTKACEInlinePreviewPlaybackWillStart(UIView *overlay, SEL selector) {
+    BOOL startsMuted = YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(overlay);
+    objc_setAssociatedObject(overlay, YTKACEHomePreviewMutedIcon, startsMuted ? @YES : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ((void (*)(id, SEL))OriginalInlinePreviewPlaybackWillStart)(overlay, selector);
-    if (!YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) || !YTKACEInlinePreviewIsHome(overlay)) return;
+    if (!startsMuted) return;
 
     // Returning to a thumbnail can reuse its response and its audio icon.
     SEL setSound = NSSelectorFromString(@"setAudioSoundOn:");
@@ -335,6 +342,27 @@ static void YTKACEInlinePreviewPlaybackWillStart(UIView *overlay, SEL selector) 
         ((void (*)(id, SEL, BOOL))objc_msgSend)(overlay, setSound, NO);
         YTKACEDebugLog(@"home-preview-audio", @"reset sound icon at preview start");
     }
+}
+
+static void YTKACEInlinePreviewOverlayLayout(UIView *overlay, SEL selector) {
+    BOOL previous = YTKACEHomePreviewStartingMuted;
+    if (objc_getAssociatedObject(overlay, YTKACEHomePreviewMutedIcon) != nil &&
+        YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey)) {
+        // YouTube re-reads the previous preview's sound preference during layout.
+        YTKACEHomePreviewStartingMuted = YES;
+    }
+    ((void (*)(id, SEL))OriginalInlinePreviewOverlayLayout)(overlay, selector);
+    YTKACEHomePreviewStartingMuted = previous;
+}
+
+static void YTKACEInlinePreviewAudioTap(UIView *overlay, SEL selector, id sender) {
+    objc_setAssociatedObject(overlay, YTKACEHomePreviewMutedIcon, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ((void (*)(id, SEL, id))OriginalInlinePreviewAudioTap)(overlay, selector, sender);
+}
+
+static void YTKACEInlinePreviewAudioIconTap(UIView *overlay, SEL selector, id sender) {
+    objc_setAssociatedObject(overlay, YTKACEHomePreviewMutedIcon, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ((void (*)(id, SEL, id))OriginalInlinePreviewAudioIconTap)(overlay, selector, sender);
 }
 
 static BOOL YTKACEInlineMutedEnabled(id receiver, SEL selector) {
@@ -360,6 +388,12 @@ void YTKACEInstallAutoplayHooks(void) {
                               (IMP)YTKACEInlinePreviewSetPlayerResponse, &OriginalInlinePreviewSetPlayerResponse);
     YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"playbackWillStart",
                               (IMP)YTKACEInlinePreviewPlaybackWillStart, &OriginalInlinePreviewPlaybackWillStart);
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"layoutSubviews",
+                              (IMP)YTKACEInlinePreviewOverlayLayout, &OriginalInlinePreviewOverlayLayout);
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"didTapAudioSoundView:",
+                              (IMP)YTKACEInlinePreviewAudioTap, &OriginalInlinePreviewAudioTap);
+    YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackPlayerOverlayView", @"iconViewDidToggleAudioIcon:",
+                              (IMP)YTKACEInlinePreviewAudioIconTap, &OriginalInlinePreviewAudioIconTap);
     YTKACEInstallInstanceHook(@"YTHotConfig", @"isInlineMutedEnabled",
                               (IMP)YTKACEInlineMutedEnabled, &OriginalInlineMutedEnabled);
     YTKACEInstallInstanceHook(@"YTInlineMutedPlaybackContainerController", @"isInlineMutedPlayBackEnabled",
