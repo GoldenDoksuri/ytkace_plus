@@ -312,13 +312,22 @@ static void YTKACEInlinePreviewSetEntry(id receiver, SEL selector, id entry) {
 
 static void YTKACEInlinePreviewSetPlayerResponse(id receiver, SEL selector, id response, id nonce) {
     BOOL previous = YTKACEHomePreviewStartingMuted;
-    if (response != nil && objc_getAssociatedObject(receiver, YTKACEHomePreviewHandledResponse) == nil &&
-        YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(receiver)) {
+    BOOL startsMuted = response != nil &&
+        objc_getAssociatedObject(receiver, YTKACEHomePreviewHandledResponse) == nil &&
+        YTKACEFeatureEnabled(YTKACEFeedPreviewStartMutedKey) && YTKACEInlinePreviewIsHome(receiver);
+    if (startsMuted) {
         objc_setAssociatedObject(receiver, YTKACEHomePreviewHandledResponse, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         YTKACEHomePreviewStartingMuted = YES;
     }
     ((void (*)(id, SEL, id, id))OriginalInlinePreviewSetPlayerResponse)(receiver, selector, response, nonce);
     YTKACEHomePreviewStartingMuted = previous;
+    if (startsMuted) {
+        id overlay = YTKACEInlinePreviewValue(receiver, @"impPlayerOverlayView");
+        SEL setSound = NSSelectorFromString(@"setAudioSoundOn:");
+        if ([overlay respondsToSelector:setSound]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(overlay, setSound, NO);
+        }
+    }
 }
 
 static BOOL YTKACEInlineMutedEnabled(id receiver, SEL selector) {
