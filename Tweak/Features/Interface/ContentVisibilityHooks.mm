@@ -3950,8 +3950,10 @@ void YTKACEInstallContentVisibilityHooks(void) {
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
         YTKACEInstallInstanceHook(@"UIApplication", @"supportedInterfaceOrientationsForWindow:",
                                   (IMP)YTKACETabPortraitAppOrientations, &OriginalTabPortraitAppOrientations);
-        YTKACEInstallInstanceHook(@"UIWindowScene", @"requestGeometryUpdateWithPreferences:errorHandler:",
-                                  (IMP)YTKACETabPortraitRequestGeometry, &OriginalTabPortraitSceneGeometry);
+        if (@available(iOS 16.0, *)) {
+            YTKACEInstallInstanceHook(@"UIWindowScene", @"requestGeometryUpdateWithPreferences:errorHandler:",
+                                      (IMP)YTKACETabPortraitRequestGeometry, &OriginalTabPortraitSceneGeometry);
+        }
         YTKACEInstallInstanceHook(@"YTAppCollectionViewController", @"viewDidAppear:",
                                   (IMP)YTKACETabPortraitHomeDidAppear, &OriginalTabPortraitHomeDidAppear);
         YTKACEInstallInstanceHook(@"YTAppCollectionViewController", @"viewWillDisappear:",
