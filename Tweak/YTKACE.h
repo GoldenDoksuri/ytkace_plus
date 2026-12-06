@@ -123,6 +123,7 @@ void YTKACEInstallOverlayVisibilityHooks(void);
 void YTKACEInstallContentVisibilityHooks(void);
 void YTKACETabPortraitPivotDidAppear(UIViewController *controller);
 void YTKACETabPortraitSettingsDidAppear(UIViewController *controller);
+void YTKACETabPortraitSettingsDidDisappear(UIViewController *controller);
 void YTKACETabPortraitDidSelect(NSString *identifier, UIWindow *window);
 void YTKACETabPortraitInitializeTab(NSString *identifier, UIWindow *window);
 void YTKACEInstallNavigationVisibilityHooks(void);

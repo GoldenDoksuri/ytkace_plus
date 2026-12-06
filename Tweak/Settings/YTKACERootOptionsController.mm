@@ -726,6 +726,11 @@ UIViewController *YTKACEMakeDownloadLogController(void) {
     YTKACETabPortraitSettingsDidAppear(self);
 }
 
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    YTKACETabPortraitSettingsDidDisappear(self);
+}
+
 @end
 
 UINavigationController *YTKACEMakeSettingsNavigationController(void) {

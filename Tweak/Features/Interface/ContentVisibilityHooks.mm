@@ -3719,12 +3719,14 @@ static IMP OriginalTabPortraitRootOrientations;
 static IMP OriginalTabPortraitWatchDidDisappear;
 static IMP OriginalTabPortraitWatchLayoutTransition;
 static IMP OriginalTabPortraitSettingsDidAppear;
+static IMP OriginalTabPortraitSettingsDidDisappear;
 static IMP OriginalTabPortraitSettingsOrientations;
 static IMP OriginalTabPortraitNavigationOrientations;
 static IMP OriginalTabPortraitNativeNavigationOrientations;
 static IMP OriginalTabPortraitHomeDidAppear;
 static IMP OriginalTabPortraitHomeWillDisappear;
 static IMP OriginalTabPortraitSceneGeometry;
+static IMP OriginalTabPortraitSettingsSceneLock;
 static __weak UIViewController *YTKACEPortraitNativeSettings;
 static __weak UIViewController *YTKACEPortraitStartupHome;
 static NSInteger YTKACETabPortraitWatchLayout;
@@ -3749,17 +3751,26 @@ static BOOL YTKACETabPortraitSettingsNavigation(UINavigationController *navigati
     return NO;
 }
 
+static BOOL YTKACETabPortraitContainsVisibleSettings(UIViewController *controller, UIWindow *window) {
+    if (controller == nil) return NO;
+    if (YTKACETabPortraitContainsVisibleSettings(controller.presentedViewController, window)) return YES;
+    if (controller.viewIfLoaded.window != window || controller.viewIfLoaded.hidden) return NO;
+    if ([controller isKindOfClass:NSClassFromString(@"YTSettingsViewController")] ||
+        [controller isKindOfClass:YTKACERootOptionsController.class]) return YES;
+    if ([controller isKindOfClass:UINavigationController.class] &&
+        YTKACETabPortraitSettingsNavigation((UINavigationController *)controller)) return YES;
+    for (UIViewController *child in controller.childViewControllers) {
+        if (YTKACETabPortraitContainsVisibleSettings(child, window)) return YES;
+    }
+    return NO;
+}
+
 static BOOL YTKACETabPortraitSettingsVisible(UIWindow *window) {
     UIViewController *settings = YTKACEPortraitNativeSettings;
     if (settings.viewIfLoaded.window == window ||
         (settings.navigationController.viewIfLoaded.window == window &&
          YTKACETabPortraitSettingsNavigation(settings.navigationController))) return YES;
-    for (UIViewController *controller = window.rootViewController; controller != nil;
-         controller = controller.presentedViewController) {
-        if ([controller isKindOfClass:UINavigationController.class] &&
-            YTKACETabPortraitSettingsNavigation((UINavigationController *)controller)) return YES;
-    }
-    return NO;
+    return YTKACETabPortraitContainsVisibleSettings(window.rootViewController, window);
 }
 
 static BOOL YTKACETabPortraitStartupHomeVisible(UIWindow *window) {
@@ -3833,6 +3844,19 @@ static UIInterfaceOrientationMask YTKACETabPortraitRootOrientations(UIViewContro
     return original;
 }
 
+static BOOL YTKACETabPortraitSettingsSceneLock(UIViewController *controller, SEL selector) {
+    UIWindow *window = controller.viewIfLoaded.window;
+    if (window != nil && YTKACEFeatureEnabled(YTKACETabPortraitKey) &&
+        window.windowScene.interfaceOrientation == UIInterfaceOrientationPortrait &&
+        YTKACETabPortraitSettingsVisible(window) && YTKACETabPortraitApplies(window)) return YES;
+    return ((BOOL (*)(id, SEL))OriginalTabPortraitSettingsSceneLock)(controller, selector);
+}
+
+static void YTKACETabPortraitUpdateSceneLock(UIViewController *controller) {
+    SEL selector = NSSelectorFromString(@"setNeedsUpdateOfPrefersInterfaceOrientationLocked");
+    if ([controller respondsToSelector:selector]) ((void (*)(id, SEL))objc_msgSend)(controller, selector);
+}
+
 static void YTKACETabPortraitRefreshWindow(UIWindow *window, UIViewController *controller) {
     if (@available(iOS 16.0, *)) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -3842,6 +3866,10 @@ static void YTKACETabPortraitRefreshWindow(UIWindow *window, UIViewController *c
             if (!applies && controller == nil) return;
             [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
             [controller setNeedsUpdateOfSupportedInterfaceOrientations];
+            if (controller != nil) {
+                YTKACETabPortraitUpdateSceneLock(window.rootViewController);
+                YTKACETabPortraitUpdateSceneLock(controller);
+            }
             if (!applies || !UIInterfaceOrientationIsLandscape(scene.interfaceOrientation)) return;
             UIWindowSceneGeometryPreferencesIOS *geometry = [[UIWindowSceneGeometryPreferencesIOS alloc]
                 initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait];
@@ -3862,6 +3890,12 @@ void YTKACETabPortraitSettingsDidAppear(UIViewController *controller) {
     YTKACETabPortraitRefreshWindow(controller.viewIfLoaded.window, controller);
 }
 
+void YTKACETabPortraitSettingsDidDisappear(UIViewController *controller) {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
+    UIWindow *window = controller.viewIfLoaded.window ?: YTKACEPortraitTabWindow;
+    YTKACETabPortraitUpdateSceneLock(window.rootViewController);
+}
+
 static UIInterfaceOrientationMask YTKACETabPortraitNativeNavigation(UINavigationController *navigation, SEL selector) {
     if (YTKACEFeatureEnabled(YTKACETabPortraitKey) && YTKACETabPortraitSettingsNavigation(navigation)) {
         return UIInterfaceOrientationMaskPortrait;
@@ -3879,6 +3913,11 @@ static void YTKACETabPortraitNativeSettingsDidAppear(UIViewController *controlle
     }
     ((void (*)(id, SEL, BOOL))OriginalTabPortraitSettingsDidAppear)(controller, selector, animated);
     YTKACETabPortraitSettingsDidAppear(controller.navigationController ?: controller);
+}
+
+static void YTKACETabPortraitNativeSettingsDidDisappear(UIViewController *controller, SEL selector, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))OriginalTabPortraitSettingsDidDisappear)(controller, selector, animated);
+    YTKACETabPortraitSettingsDidDisappear(controller);
 }
 
 static UIInterfaceOrientationMask YTKACETabPortraitNativeSettingsOrientations(UIViewController *controller, SEL selector) {
@@ -3974,10 +4013,14 @@ void YTKACEInstallContentVisibilityHooks(void) {
                                   (IMP)YTKACETabPortraitHomeWillDisappear, &OriginalTabPortraitHomeWillDisappear);
         YTKACEInstallInstanceHook(@"YTSettingsViewController", @"viewDidAppear:",
                                   (IMP)YTKACETabPortraitNativeSettingsDidAppear, &OriginalTabPortraitSettingsDidAppear);
+        YTKACEInstallInstanceHook(@"YTSettingsViewController", @"viewDidDisappear:",
+                                  (IMP)YTKACETabPortraitNativeSettingsDidDisappear, &OriginalTabPortraitSettingsDidDisappear);
         YTKACEInstallInstanceHook(@"YTSettingsViewController", @"supportedInterfaceOrientations",
                                   (IMP)YTKACETabPortraitNativeSettingsOrientations, &OriginalTabPortraitSettingsOrientations);
         YTKACEInstallInstanceHook(@"UINavigationController", @"supportedInterfaceOrientations",
                                   (IMP)YTKACETabPortraitNavigationOrientations, &OriginalTabPortraitNavigationOrientations);
+        YTKACEInstallInstanceHook(@"UIViewController", @"prefersInterfaceOrientationLocked",
+                                  (IMP)YTKACETabPortraitSettingsSceneLock, &OriginalTabPortraitSettingsSceneLock);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewDidDisappear:",
                                   (IMP)YTKACETabPortraitWatchDidDisappear, &OriginalTabPortraitWatchDidDisappear);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"watchViewWillTransitionToLayout:fromLayout:",
