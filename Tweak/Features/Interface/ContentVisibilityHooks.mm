@@ -3720,9 +3720,12 @@ static IMP OriginalTabPortraitWatchDidDisappear;
 static IMP OriginalTabPortraitWatchDidAppear;
 static IMP OriginalTabPortraitWatchLayoutTransition;
 static IMP OriginalTabPortraitSettingsDidAppear;
+static IMP OriginalTabPortraitSettingsWillAppear;
 static IMP OriginalTabPortraitSettingsDidDisappear;
 static IMP OriginalTabPortraitSettingsOrientations;
+static IMP OriginalTabPortraitSettingsPreferredOrientation;
 static IMP OriginalTabPortraitNavigationOrientations;
+static IMP OriginalTabPortraitNavigationPreferredOrientation;
 static IMP OriginalTabPortraitNativeNavigationOrientations;
 static IMP OriginalTabPortraitHomeDidAppear;
 static IMP OriginalTabPortraitHomeWillDisappear;
@@ -3732,6 +3735,8 @@ static __weak UIViewController *YTKACEPortraitNativeSettings;
 static __weak UIViewController *YTKACEPortraitStartupHome;
 static __weak UIViewController *YTKACEPortraitWatchController;
 static __weak UIWindow *YTKACEPortraitMainWindow;
+static __weak UIWindow *YTKACEPortraitOpeningSettingsWindow;
+static NSTimeInterval YTKACEPortraitOpeningSettingsUntil;
 static NSInteger YTKACETabPortraitWatchLayout;
 
 static NSString *YTKACETabPortraitSelectedIdentifier(void) {
@@ -3769,6 +3774,8 @@ static BOOL YTKACETabPortraitContainsVisibleSettings(UIViewController *controlle
 }
 
 static BOOL YTKACETabPortraitSettingsVisible(UIWindow *window) {
+    if (window == YTKACEPortraitOpeningSettingsWindow &&
+        NSProcessInfo.processInfo.systemUptime < YTKACEPortraitOpeningSettingsUntil) return YES;
     UIViewController *settings = YTKACEPortraitNativeSettings;
     if (settings.viewIfLoaded.window == window ||
         (settings.navigationController.viewIfLoaded.window == window &&
@@ -3891,9 +3898,24 @@ void YTKACETabPortraitSettingsDidAppear(UIViewController *controller) {
     YTKACETabPortraitRefreshWindow(controller.viewIfLoaded.window, controller);
 }
 
+void YTKACETabPortraitSettingsWillAppear(UIViewController *controller) {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
+        !YTKACEFeatureEnabled(YTKACETabPortraitKey)) return;
+    UIWindow *window = controller.viewIfLoaded.window ?: controller.presentingViewController.viewIfLoaded.window ?:
+                       YTKACEPortraitMainWindow ?: YTKACEPortraitTabWindow;
+    if (window == nil) return;
+    YTKACEPortraitOpeningSettingsWindow = window;
+    YTKACEPortraitOpeningSettingsUntil = NSProcessInfo.processInfo.systemUptime + 1.5;
+    YTKACEDebugLog(@"default-portrait", @"settings opening %@", NSStringFromClass(controller.class));
+    YTKACETabPortraitUpdateSceneLock(window.rootViewController);
+    YTKACETabPortraitUpdateSceneLock(controller);
+    YTKACETabPortraitRefreshWindow(window, controller);
+}
+
 void YTKACETabPortraitSettingsDidDisappear(UIViewController *controller) {
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
     UIWindow *window = controller.viewIfLoaded.window ?: YTKACEPortraitTabWindow;
+    YTKACEPortraitOpeningSettingsUntil = 0;
     YTKACETabPortraitUpdateSceneLock(window.rootViewController);
 }
 
@@ -3916,6 +3938,12 @@ static void YTKACETabPortraitNativeSettingsDidAppear(UIViewController *controlle
     YTKACETabPortraitSettingsDidAppear(controller.navigationController ?: controller);
 }
 
+static void YTKACETabPortraitNativeSettingsWillAppear(UIViewController *controller, SEL selector, BOOL animated) {
+    YTKACEPortraitNativeSettings = controller;
+    YTKACETabPortraitSettingsWillAppear(controller.navigationController ?: controller);
+    ((void (*)(id, SEL, BOOL))OriginalTabPortraitSettingsWillAppear)(controller, selector, animated);
+}
+
 static void YTKACETabPortraitNativeSettingsDidDisappear(UIViewController *controller, SEL selector, BOOL animated) {
     ((void (*)(id, SEL, BOOL))OriginalTabPortraitSettingsDidDisappear)(controller, selector, animated);
     YTKACETabPortraitSettingsDidDisappear(controller);
@@ -3931,6 +3959,18 @@ static UIInterfaceOrientationMask YTKACETabPortraitNavigationOrientations(UINavi
         return UIInterfaceOrientationMaskPortrait;
     }
     return ((UIInterfaceOrientationMask (*)(id, SEL))OriginalTabPortraitNavigationOrientations)(navigation, selector);
+}
+
+static UIInterfaceOrientation YTKACETabPortraitSettingsPreferredOrientation(UIViewController *controller, SEL selector) {
+    if (YTKACEFeatureEnabled(YTKACETabPortraitKey)) return UIInterfaceOrientationPortrait;
+    return ((UIInterfaceOrientation (*)(id, SEL))OriginalTabPortraitSettingsPreferredOrientation)(controller, selector);
+}
+
+static UIInterfaceOrientation YTKACETabPortraitNavigationPreferredOrientation(UINavigationController *navigation, SEL selector) {
+    if (YTKACEFeatureEnabled(YTKACETabPortraitKey) && YTKACETabPortraitSettingsNavigation(navigation)) {
+        return UIInterfaceOrientationPortrait;
+    }
+    return ((UIInterfaceOrientation (*)(id, SEL))OriginalTabPortraitNavigationPreferredOrientation)(navigation, selector);
 }
 
 static void YTKACETabPortraitInstallRootHook(UIWindow *window) {
@@ -4047,12 +4087,18 @@ void YTKACEInstallContentVisibilityHooks(void) {
                                   (IMP)YTKACETabPortraitHomeWillDisappear, &OriginalTabPortraitHomeWillDisappear);
         YTKACEInstallInstanceHook(@"YTSettingsViewController", @"viewDidAppear:",
                                   (IMP)YTKACETabPortraitNativeSettingsDidAppear, &OriginalTabPortraitSettingsDidAppear);
+        YTKACEInstallInstanceHook(@"YTSettingsViewController", @"viewWillAppear:",
+                                  (IMP)YTKACETabPortraitNativeSettingsWillAppear, &OriginalTabPortraitSettingsWillAppear);
         YTKACEInstallInstanceHook(@"YTSettingsViewController", @"viewDidDisappear:",
                                   (IMP)YTKACETabPortraitNativeSettingsDidDisappear, &OriginalTabPortraitSettingsDidDisappear);
         YTKACEInstallInstanceHook(@"YTSettingsViewController", @"supportedInterfaceOrientations",
                                   (IMP)YTKACETabPortraitNativeSettingsOrientations, &OriginalTabPortraitSettingsOrientations);
         YTKACEInstallInstanceHook(@"UINavigationController", @"supportedInterfaceOrientations",
                                   (IMP)YTKACETabPortraitNavigationOrientations, &OriginalTabPortraitNavigationOrientations);
+        YTKACEInstallInstanceHook(@"YTSettingsViewController", @"preferredInterfaceOrientationForPresentation",
+                                  (IMP)YTKACETabPortraitSettingsPreferredOrientation, &OriginalTabPortraitSettingsPreferredOrientation);
+        YTKACEInstallInstanceHook(@"UINavigationController", @"preferredInterfaceOrientationForPresentation",
+                                  (IMP)YTKACETabPortraitNavigationPreferredOrientation, &OriginalTabPortraitNavigationPreferredOrientation);
         YTKACEInstallInstanceHook(@"UIViewController", @"prefersInterfaceOrientationLocked",
                                   (IMP)YTKACETabPortraitSettingsSceneLock, &OriginalTabPortraitSettingsSceneLock);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewDidDisappear:",
