@@ -3717,6 +3717,7 @@ static NSString *YTKACEPortraitLastTab;
 static IMP OriginalTabPortraitAppOrientations;
 static IMP OriginalTabPortraitRootOrientations;
 static IMP OriginalTabPortraitWatchDidDisappear;
+static IMP OriginalTabPortraitWatchDidAppear;
 static IMP OriginalTabPortraitWatchLayoutTransition;
 static IMP OriginalTabPortraitSettingsDidAppear;
 static IMP OriginalTabPortraitSettingsDidDisappear;
@@ -3729,6 +3730,8 @@ static IMP OriginalTabPortraitSceneGeometry;
 static IMP OriginalTabPortraitSettingsSceneLock;
 static __weak UIViewController *YTKACEPortraitNativeSettings;
 static __weak UIViewController *YTKACEPortraitStartupHome;
+static __weak UIViewController *YTKACEPortraitWatchController;
+static __weak UIWindow *YTKACEPortraitMainWindow;
 static NSInteger YTKACETabPortraitWatchLayout;
 
 static NSString *YTKACETabPortraitSelectedIdentifier(void) {
@@ -3773,6 +3776,16 @@ static BOOL YTKACETabPortraitSettingsVisible(UIWindow *window) {
     return YTKACETabPortraitContainsVisibleSettings(window.rootViewController, window);
 }
 
+static BOOL YTKACETabPortraitWatchOnScreen(UIWindow *window) {
+    if (YTKACETabPortraitWatchLayout == 3) return YES;
+    if (window == nil || YTKACETabPortraitWatchLayout != 2) return NO;
+    UIView *watch = YTKACEPortraitWatchController.viewIfLoaded;
+    if (watch.window != window || watch.hidden || CGRectIsEmpty(watch.bounds)) return NO;
+    CGPoint center = CGPointMake(CGRectGetMidX(watch.bounds), CGRectGetMidY(watch.bounds));
+    UIView *hit = [window hitTest:[watch convertPoint:center toView:window] withEvent:nil];
+    return hit == watch || [hit isDescendantOfView:watch];
+}
+
 static BOOL YTKACETabPortraitApplies(UIWindow *window) {
     if (!YTKACEFeatureEnabled(YTKACETabPortraitKey)) return NO;
     UIViewController *presented = window.rootViewController.presentedViewController;
@@ -3783,7 +3796,7 @@ static BOOL YTKACETabPortraitApplies(UIWindow *window) {
         presented = presented.presentedViewController;
     }
     if (window != nil && YTKACETabPortraitSettingsVisible(window)) return YES;
-    return YTKACETabPortraitWatchLayout != 2 && YTKACETabPortraitWatchLayout != 3;
+    return !YTKACETabPortraitWatchOnScreen(window);
 }
 
 static void YTKACETabPortraitRequestGeometry(UIWindowScene *scene, SEL selector,
@@ -3820,7 +3833,7 @@ static UIInterfaceOrientationMask YTKACETabPortraitAppOrientations(UIApplication
     UIInterfaceOrientationMask original =
         ((UIInterfaceOrientationMask (*)(id, SEL, UIWindow *))OriginalTabPortraitAppOrientations)(app, selector, window);
     UIWindow *active = window ?: YTKACEPortraitNativeSettings.viewIfLoaded.window ?:
-                       YTKACEPortraitTabWindow ?: YTKACEPortraitStartupHome.viewIfLoaded.window;
+                       YTKACEPortraitMainWindow ?: YTKACEPortraitTabWindow;
     return YTKACETabPortraitMask(original, active, @"application");
 }
 
@@ -3828,6 +3841,7 @@ static UIInterfaceOrientationMask YTKACETabPortraitRootOrientations(UIViewContro
     UIInterfaceOrientationMask original =
         ((UIInterfaceOrientationMask (*)(id, SEL))OriginalTabPortraitRootOrientations)(root, selector);
     UIWindow *window = root.viewIfLoaded.window;
+    if (window == nil && YTKACEPortraitMainWindow.rootViewController == root) window = YTKACEPortraitMainWindow;
     if (window.rootViewController == root) {
         return YTKACETabPortraitMask(original, window, @"root");
     }
@@ -3838,7 +3852,7 @@ static BOOL YTKACETabPortraitSettingsSceneLock(UIViewController *controller, SEL
     UIWindow *window = controller.viewIfLoaded.window;
     if (window != nil && YTKACEFeatureEnabled(YTKACETabPortraitKey) &&
         window.windowScene.interfaceOrientation == UIInterfaceOrientationPortrait &&
-        YTKACETabPortraitSettingsVisible(window) && YTKACETabPortraitApplies(window)) return YES;
+        YTKACETabPortraitApplies(window)) return YES;
     return ((BOOL (*)(id, SEL))OriginalTabPortraitSettingsSceneLock)(controller, selector);
 }
 
@@ -3853,13 +3867,10 @@ static void YTKACETabPortraitRefreshWindow(UIWindow *window, UIViewController *c
             UIWindowScene *scene = window.windowScene;
             if (scene == nil) return;
             BOOL applies = YTKACETabPortraitApplies(window);
-            if (!applies && controller == nil) return;
             [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
             [controller setNeedsUpdateOfSupportedInterfaceOrientations];
-            if (controller != nil) {
-                YTKACETabPortraitUpdateSceneLock(window.rootViewController);
-                YTKACETabPortraitUpdateSceneLock(controller);
-            }
+            YTKACETabPortraitUpdateSceneLock(window.rootViewController);
+            YTKACETabPortraitUpdateSceneLock(controller);
             if (!applies || !UIInterfaceOrientationIsLandscape(scene.interfaceOrientation)) return;
             UIWindowSceneGeometryPreferencesIOS *geometry = [[UIWindowSceneGeometryPreferencesIOS alloc]
                 initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait];
@@ -3871,7 +3882,7 @@ static void YTKACETabPortraitRefreshWindow(UIWindow *window, UIViewController *c
 }
 
 static void YTKACETabPortraitRefresh(void) {
-    UIWindow *window = YTKACEPortraitTabWindow ?: YTKACEPortraitStartupHome.viewIfLoaded.window;
+    UIWindow *window = YTKACEPortraitMainWindow ?: YTKACEPortraitTabWindow ?: YTKACEPortraitStartupHome.viewIfLoaded.window;
     YTKACETabPortraitRefreshWindow(window, nil);
 }
 
@@ -3974,20 +3985,31 @@ void YTKACETabPortraitInitializeTab(NSString *identifier, UIWindow *window) {
 
 static void YTKACETabPortraitWatchDidDisappear(UIViewController *receiver, SEL selector, BOOL animated) {
     ((void (*)(id, SEL, BOOL))OriginalTabPortraitWatchDidDisappear)(receiver, selector, animated);
+    if (YTKACEPortraitWatchController != receiver) return;
+    YTKACEPortraitWatchController = nil;
     YTKACETabPortraitWatchLayout = 0;
     YTKACETabPortraitRefresh();
 }
 
+static void YTKACETabPortraitWatchDidAppear(UIViewController *receiver, SEL selector, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))OriginalTabPortraitWatchDidAppear)(receiver, selector, animated);
+    YTKACEPortraitWatchController = receiver;
+    YTKACETabPortraitRefreshWindow(receiver.viewIfLoaded.window, receiver);
+}
+
 static void YTKACETabPortraitWatchLayoutTransition(id receiver, SEL selector, NSInteger next, NSInteger previous) {
+    YTKACEPortraitWatchController = receiver;
     YTKACETabPortraitWatchLayout = next;
     BOOL wasWatching = previous == 2 || previous == 3;
     BOOL willWatch = next == 2 || next == 3;
-    if (!wasWatching && willWatch && YTKACEFeatureEnabled(YTKACETabPortraitKey)) {
+    if (willWatch && previous != next && YTKACEFeatureEnabled(YTKACETabPortraitKey)) {
         if (@available(iOS 16.0, *)) {
             UIViewController *watch = receiver;
             UIWindow *window = watch.viewIfLoaded.window ?: YTKACEPortraitTabWindow;
             [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
             [watch setNeedsUpdateOfSupportedInterfaceOrientations];
+            YTKACETabPortraitUpdateSceneLock(window.rootViewController);
+            YTKACETabPortraitUpdateSceneLock(watch);
         }
     }
     ((void (*)(id, SEL, NSInteger, NSInteger))OriginalTabPortraitWatchLayoutTransition)(receiver, selector, next, previous);
@@ -4005,6 +4027,7 @@ void YTKACEInstallContentVisibilityHooks(void) {
             object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
                 UIWindow *window = notification.object;
                 if (window.windowLevel != UIWindowLevelNormal || window.rootViewController == nil) return;
+                YTKACEPortraitMainWindow = window;
                 YTKACETabPortraitInstallRootHook(window);
                 if (YTKACEFeatureEnabled(YTKACETabPortraitKey)) {
                     YTKACEDebugLog(@"default-portrait", @"key window ready before tab selection=%d",
@@ -4034,6 +4057,8 @@ void YTKACEInstallContentVisibilityHooks(void) {
                                   (IMP)YTKACETabPortraitSettingsSceneLock, &OriginalTabPortraitSettingsSceneLock);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewDidDisappear:",
                                   (IMP)YTKACETabPortraitWatchDidDisappear, &OriginalTabPortraitWatchDidDisappear);
+        YTKACEInstallInstanceHook(@"YTWatchViewController", @"viewDidAppear:",
+                                  (IMP)YTKACETabPortraitWatchDidAppear, &OriginalTabPortraitWatchDidAppear);
         YTKACEInstallInstanceHook(@"YTWatchViewController", @"watchViewWillTransitionToLayout:fromLayout:",
                                   (IMP)YTKACETabPortraitWatchLayoutTransition, &OriginalTabPortraitWatchLayoutTransition);
     }
